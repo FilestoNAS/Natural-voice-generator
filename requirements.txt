@@ -12,10 +12,12 @@
 #
 # 2. pip install -r requirements.txt
 #
-# 3. pip install chatterbox-tts==0.1.7 --no-deps
+# 3. pip install --no-deps "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@ab55923c27757c90cfcc407baa57dc25a7d25217"
 #
-#    --no-deps is needed because chatterbox-tts pins torch==2.6.0, which does not run
-#    on RTX 50-series GPUs. Its other dependencies are listed below instead.
+#    From GitHub because the PyPI release (0.1.7) only has the older V2 multilingual
+#    model; V3 (better speaker similarity, fewer glitches) is on GitHub. --no-deps is
+#    needed because chatterbox-tts pins torch==2.6.0, which does not run on RTX
+#    50-series GPUs. Its other dependencies are listed below instead.
 #
 # Then check everything with: python check_setup.py
 #

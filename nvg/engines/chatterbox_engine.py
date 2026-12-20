@@ -30,9 +30,15 @@ class ChatterboxEngine:
 
         if self.device == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("CUDA is not available (is the CUDA build of PyTorch installed?)")
-        self._model = ChatterboxMultilingualTTS.from_pretrained(
-            device=self.device, t3_model=self.t3_model
-        )
+        import inspect
+
+        kwargs = {"device": self.device}
+        params = inspect.signature(ChatterboxMultilingualTTS.from_pretrained).parameters
+        if "t3_model" in params:  # V3 needs the GitHub version; PyPI 0.1.7 only has V2
+            kwargs["t3_model"] = self.t3_model
+        else:
+            self.t3_model = "v2"
+        self._model = ChatterboxMultilingualTTS.from_pretrained(**kwargs)
         self.sample_rate = int(self._model.sr)
 
     def _use_reference(self, reference: Path, exaggeration: float) -> None:
@@ -69,5 +75,5 @@ class ChatterboxEngine:
 
         if self.device == "cuda" and torch.cuda.is_available():
             props = torch.cuda.get_device_properties(0)
-            return f"{props.name} ({props.total_memory / 1024**3:.0f} GB)"
+            return f"{props.name} ({props.total_memory / 1024**3:.0f} GB) · model {self.t3_model}"
         return self.device.upper()
