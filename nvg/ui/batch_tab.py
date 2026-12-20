@@ -27,6 +27,7 @@ TABLE_COLUMNS = [
     "channels",
     "emotion",
     "status",
+    "check",
 ]
 _STOP_EVENTS: dict[str, threading.Event] = {}
 
@@ -55,10 +56,19 @@ def plan_table(plan: BatchPlan, live: dict[int, str] | None = None):
                 r.channels,
                 r.emotion or "neutral",
                 status,
+                _check_text(plan, r.index),
             ]
         )
     frame = pd.DataFrame(records, columns=TABLE_COLUMNS)
-    return frame.style.map(status_cell_style, subset=["status"])
+    return frame.style.map(status_cell_style, subset=["status", "check"])
+
+
+def _check_text(plan: BatchPlan, index: int) -> str:
+    check = str(plan.frame.at[index, "check"]) if "check" in plan.frame.columns else ""
+    heard = str(plan.frame.at[index, "heard"]) if "heard" in plan.frame.columns else ""
+    if check.startswith("listen") and heard:
+        return f"{check} · heard “{heard}”"
+    return check
 
 
 def build_batch_tab(ctx: AppContext) -> None:
@@ -81,6 +91,16 @@ def build_batch_tab(ctx: AppContext) -> None:
             with gr.Row():
                 start_btn = gr.Button("▶ Start", variant="primary", size="lg", interactive=False)
                 stop_btn = gr.Button("■ Stop", variant="stop", size="lg", interactive=False)
+            use_check = gr.Checkbox(
+                value=ctx.verifier is not None,
+                interactive=ctx.verifier is not None,
+                label="Check every line with Whisper and retry wrong ones",
+            )
+            fix_btn = gr.Button(
+                "🔍 Check & fix finished lines",
+                interactive=False,
+                variant="secondary",
+            )
             # Always shown; enabled once there are results (visibility toggles proved
             # unreliable in Gradio 6 after a streaming event).
             zip_btn = gr.DownloadButton(
@@ -101,14 +121,17 @@ def build_batch_tab(ctx: AppContext) -> None:
                 wrap=True,
                 visible=False,
                 max_height=520,
-                column_widths=["5%", "9%", "12%", "7%", "34%", "6%", "7%", "8%", "12%"],
+                column_widths=["4%", "8%", "10%", "6%", "28%", "5%", "6%", "7%", "10%", "16%"],
             )
 
     def load(path: str | None):
         return load_sheet(ctx, path)
 
-    def start(path: str | None):
-        yield from run_sheet(ctx, path)
+    def start(path: str | None, check_on: bool):
+        yield from run_sheet(ctx, path, check_on=check_on)
+
+    def fix(path: str | None):
+        yield from run_sheet(ctx, path, check_on=True, recheck=True)
 
     upload.change(
         load,
@@ -123,15 +146,16 @@ def build_batch_tab(ctx: AppContext) -> None:
             sheet_btn,
             job_info,
             progress,
+            fix_btn,
         ],
     )
+    run_outputs = [start_btn, stop_btn, progress, table, zip_btn, sheet_btn, upload, summary]
     start_btn.click(
-        start,
-        source,
-        [start_btn, stop_btn, progress, table, zip_btn, sheet_btn, upload, summary],
-        concurrency_limit=1,
-        concurrency_id="engine",
+        start, [source, use_check], run_outputs, concurrency_limit=1, concurrency_id="engine"
     ).then(lambda path: show_downloads(ctx, path), source, [zip_btn, sheet_btn])
+    fix_btn.click(fix, source, run_outputs, concurrency_limit=1, concurrency_id="engine").then(
+        lambda path: show_downloads(ctx, path), source, [zip_btn, sheet_btn]
+    )
     stop_btn.click(stop_run, None, None, queue=False)
 
 
@@ -153,12 +177,12 @@ def _downloads(plan: BatchPlan) -> tuple[dict, dict]:
 def load_sheet(ctx: AppContext, path: str | None) -> list:
     """Upload handler: validate the sheet and show the summary, problems and table.
 
-    Outputs: source, summary, problems, table, start, zip, sheet, job info, progress.
+    Outputs: source, summary, problems, table, start, zip, sheet, job info, progress, fix.
     """
     hidden = gr.update(visible=False)
     if not path:
         return [None, EMPTY_SUMMARY, "", hidden, gr.update(interactive=False), *_NO_DOWNLOADS,
-                hidden, ""]  # fmt: skip
+                hidden, "", gr.update(interactive=False)]  # fmt: skip
     ctx.reload()
     try:
         plan = plan_batch(Path(path), ctx.bank, ctx.settings, ctx.engine.supported_languages)
@@ -180,10 +204,13 @@ def load_sheet(ctx: AppContext, path: str | None) -> list:
         *download_updates,
         gr.update(value=f"Saved in `{plan.job_dir}`", visible=True),
         "",
+        gr.update(interactive=bool(ctx.ffmpeg and ctx.verifier and s["already_done"])),
     ]
 
 
-def run_sheet(ctx: AppContext, path: str | None) -> Iterator[list]:
+def run_sheet(
+    ctx: AppContext, path: str | None, check_on: bool = True, recheck: bool = False
+) -> Iterator[list]:
     """Start handler: run the batch, yielding full UI state after every row.
 
     Outputs: start, stop, progress, table, zip, sheet, upload, summary. The download
@@ -203,10 +230,14 @@ def run_sheet(ctx: AppContext, path: str | None) -> Iterator[list]:
     started = time.perf_counter()
     generated, finished = 0, 0
     try:
-        for event in run_batch(plan, ctx.engine, ctx.settings, stop=stop):
+        verifier = ctx.verifier if check_on else None
+        events = run_batch(
+            plan, ctx.engine, ctx.settings, stop=stop, verifier=verifier, recheck=recheck
+        )
+        for event in events:
             finished = event.position
             live[event.row.index] = event.status
-            if event.status != "already done":
+            if event.status not in ("already done", "checked ok"):
                 generated += 1
             remaining = total - event.position
             elapsed = time.perf_counter() - started
@@ -227,6 +258,9 @@ def run_sheet(ctx: AppContext, path: str | None) -> Iterator[list]:
     sub = f"{s['already_done']} of {total} rows done"
     if s["errors"]:
         sub += f" · {s['errors']} with errors (see the table)"
+    listen = sum(1 for r in plan.rows if _check_text(plan, r.index).startswith("listen"))
+    if listen:
+        sub += f" · {listen} to listen to (Whisper heard other words)"
     (gr.Warning if stopped else gr.Info)(f"{label}: {sub}")
     yield [gr.update(interactive=s["to_generate"] > 0), gr.update(interactive=False),
            html.progress(finished if stopped else total, total, label, sub),

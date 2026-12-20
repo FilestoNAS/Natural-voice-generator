@@ -17,6 +17,15 @@ true_peak_db = -1.5
 # "C:/ffmpeg/bin/ffmpeg.exe"
 ffmpeg_path = ""
 
+[verify]
+# Check every generated line with Whisper speech recognition and generate it again
+# when the words don't match (e.g. extra words, swallowed sounds). Runs on the GPU.
+enabled = true
+model = "openai/whisper-large-v3-turbo"
+max_attempts = 4
+# Allowed word error rate for lines longer than 3 words (shorter lines must match exactly)
+max_wer = 0.15
+
 [paths]
 voices_dir = "voices"
 output_dir = "output"

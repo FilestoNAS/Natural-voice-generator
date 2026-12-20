@@ -16,6 +16,7 @@ import pandas as pd
 from nvg.audio_export import (
     ExportOptions,
     FFmpegError,
+    decode_audio,
     export_audio,
     find_ffmpeg,
     normalize_channels,
@@ -26,8 +27,9 @@ from nvg.engines.base import TTSEngine
 from nvg.languages import LanguageError, normalize_language
 from nvg.settings import Settings
 from nvg.sheet_io import output_suffix, read_sheet, write_progress
-from nvg.synthesis import SynthesisError, synthesize_line
+from nvg.synthesis import SynthesisError, synthesize_verified, verify_audio
 from nvg.text import clean_text
+from nvg.verify import Verifier
 from nvg.voicebank import Character, VoiceBank
 
 DONE = "done"
@@ -113,6 +115,7 @@ class BatchEvent:
     status: str
     seconds: float = 0.0
     finished: bool = False
+    check: str = ""  # Whisper result: "ok", "ok after 2 tries", "listen: best of 4"
 
 
 def file_hash(path: Path) -> str:
@@ -143,8 +146,9 @@ def plan_batch(
         previous = read_sheet(progress_path)
         if len(previous) == len(frame) and list(previous["id"]) == list(frame["id"]):
             frame["status"] = previous["status"].values
-    if "file" not in frame.columns:
-        frame["file"] = ""
+    for column in ("file", "heard", "check"):
+        if column not in frame.columns:
+            frame[column] = ""
 
     rows: list[PlannedRow] = []
     seen: dict[str, int] = {}
@@ -229,9 +233,14 @@ def run_batch(
     settings: Settings,
     stop: threading.Event | None = None,
     export: Callable[..., Path] = export_audio,
+    verifier: Verifier | None = None,
+    recheck: bool = False,
 ) -> Iterator[BatchEvent]:
     """Process every row, yielding one event per row. Progress is saved after each row.
 
+    With a verifier, every generated line is checked with speech recognition and
+    regenerated when the words don't match. With recheck=True, rows that are already
+    done are checked too (from their audio file) and regenerated only if they fail.
     Errors never stop the batch; they are written to the row's status. Setting `stop`
     finishes the current row, saves, and ends the run.
     """
@@ -247,15 +256,41 @@ def run_batch(
             break
         started = time.perf_counter()
         if plan.is_done(row):
-            yield BatchEvent(position, total, row, "already done")
-            continue
-        status = _process_row(plan, row, engine, settings, ffmpeg, export)
+            if not (recheck and verifier is not None):
+                check = str(plan.frame.at[row.index, "check"])
+                yield BatchEvent(position, total, row, "already done", check=check)
+                continue
+            passed = _recheck_existing(plan, row, verifier, settings, ffmpeg)
+            if passed:
+                write_progress(plan.frame, plan.progress_path)
+                yield BatchEvent(position, total, row, "checked ok",
+                                 time.perf_counter() - started, check="ok")  # fmt: skip
+                continue
+        status = _process_row(plan, row, engine, settings, ffmpeg, export, verifier)
         plan.frame.at[row.index, "status"] = status
         if status == DONE:
             plan.frame.at[row.index, "file"] = plan.audio_path(row).name
         write_progress(plan.frame, plan.progress_path)
         engine.clear_cache()
-        yield BatchEvent(position, total, row, status, time.perf_counter() - started)
+        check = str(plan.frame.at[row.index, "check"]) if status == DONE else ""
+        yield BatchEvent(position, total, row, status, time.perf_counter() - started,
+                         check=check)  # fmt: skip
+
+
+def _recheck_existing(
+    plan: BatchPlan, row: PlannedRow, verifier: Verifier, settings: Settings, ffmpeg: str
+) -> bool:
+    """Check an existing audio file; record what was heard. True when it passes."""
+    assert row.language is not None
+    try:
+        audio = decode_audio(plan.audio_path(row), ffmpeg)
+        result = verify_audio(verifier, audio, 16000, row.language, row.text, settings.verify)
+    except Exception:  # noqa: BLE001 - unreadable file: just regenerate it
+        return False
+    plan.frame.at[row.index, "heard"] = result.heard
+    if result.passed:
+        plan.frame.at[row.index, "check"] = "ok"
+    return result.passed
 
 
 def _process_row(
@@ -265,6 +300,7 @@ def _process_row(
     settings: Settings,
     ffmpeg: str,
     export: Callable[..., Path],
+    verifier: Verifier | None = None,
 ) -> str:
     if row.error:
         return f"error: {row.error}"
@@ -273,7 +309,11 @@ def _process_row(
     assert row.character is not None and row.language is not None
     line = resolve_line_settings(row.character, row.language, row.emotion)
     try:
-        result = synthesize_line(engine, row.character, row.language, row.text, line, settings.text)
+        verified = synthesize_verified(
+            engine, verifier, row.character, row.language, row.text, line, settings.text,
+            settings.verify,
+        )  # fmt: skip
+        result = verified.result
         export(
             result.audio,
             result.sample_rate,
@@ -288,6 +328,8 @@ def _process_row(
         return f"error: {exc}"
     except Exception as exc:  # noqa: BLE001 - one bad row must not stop the batch
         return f"error: unexpected {type(exc).__name__}: {exc}"
+    plan.frame.at[row.index, "check"] = verified.check
+    plan.frame.at[row.index, "heard"] = verified.verification.heard if verified.verification else ""
     return DONE
 
 

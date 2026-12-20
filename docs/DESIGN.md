@@ -301,6 +301,27 @@ Raw model audio is written to a temp float WAV, then FFmpeg (via
 - Codecs: WAV `pcm_s16le`, MP3 `libmp3lame -q:a 2` (~190 kbps VBR), OGG
   `libvorbis -q:a 6`.
 
+## 10b. Pronunciation check (Whisper)
+
+Found on the first real run (LOLO, 38 English lines): Chatterbox sometimes invents
+words ("Found it!" → "Found it! I know these walls."), repeats or swallows sounds
+("the clock" → "the cock"), mostly on very short lines. So every generated line can be
+checked with Whisper (`openai/whisper-large-v3-turbo` via transformers, on the GPU,
+~1.6 GB download on first start):
+
+1. Generate → transcribe (in the line's language) → compare normalized words.
+2. Pass when the word error rate is ≤ `max_wer` (0.15); lines of 3 words or fewer must
+   match exactly.
+3. Otherwise generate again with a slightly lower temperature (−0.15 per try, min
+   0.3), up to `max_attempts` (4), and keep the attempt with the lowest error.
+4. The sheet gets `check` (`ok`, `ok after 2 tries`, `listen: best of 4`) and `heard`.
+
+**Check & fix finished lines** (batch tab) transcribes the audio files of rows that
+are already `done` and regenerates only the ones that fail, which is how an earlier
+run is repaired. Settings live in `[verify]` in `config/settings.toml`;
+`python app.py --no-check` turns it off. If Whisper fails to load, the app works
+without it and shows a banner.
+
 ## 11. Edge cases
 
 | Case | Handling |

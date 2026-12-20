@@ -48,23 +48,48 @@ def load_engine(settings, name: str | None) -> tuple[EngineChoice, str | None]:
         return EngineChoice(fallback.engine, "the GPU model failed to load"), error
 
 
+def load_verifier(settings, engine_name: str):
+    """Load the Whisper pronunciation check (first run downloads ~1.6 GB)."""
+    if engine_name == "fake" or not settings.verify.enabled:
+        return None, None
+    from nvg.verify import create_verifier
+
+    verifier = create_verifier(settings.verify)
+    if verifier is None:
+        return None, None
+    print(f"Loading the pronunciation check ({settings.verify.model})…")
+    try:
+        verifier.load()
+        print("Pronunciation check ready")
+        return verifier, None
+    except Exception as exc:  # noqa: BLE001 - the app works without it
+        message = f"{type(exc).__name__}: {exc}"
+        print(f"Pronunciation check unavailable: {message}", file=sys.stderr)
+        return None, message
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Natural Voice Generator")
     parser.add_argument("--engine", choices=ENGINE_NAMES, help="override config/settings.toml")
+    parser.add_argument("--no-check", action="store_true", help="turn the Whisper check off")
     parser.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
     parser.add_argument("--port", type=int, help="override the port (default 7860)")
     parser.add_argument("--config", type=Path, help="settings file (default config/settings.toml)")
     args = parser.parse_args()
 
     settings = load_settings(args.config)
+    if args.no_check:
+        settings.verify.enabled = False
     if args.port:
         settings.ui.port = args.port
     choice, error = load_engine(settings, args.engine)
 
+    verifier, verifier_error = load_verifier(settings, choice.engine.name)
+
     from nvg.ui.app import build_app, launch_kwargs
     from nvg.ui.context import AppContext
 
-    ctx = AppContext.create(settings, choice.engine, choice.reason, error)
+    ctx = AppContext.create(settings, choice.engine, choice.reason, error, verifier, verifier_error)
     demo = build_app(ctx)
     demo.launch(inbrowser=not args.no_browser, **launch_kwargs(ctx))
 

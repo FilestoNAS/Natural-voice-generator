@@ -44,7 +44,8 @@ the same PR when behavior changes.
 | `nvg/voicebank.py` | Loads `voices/<category>/<id>/profile.json` |
 | `nvg/languages.py` | `normalize_language()` → nl/fr/en |
 | `nvg/emotions.py` | Emotion presets + accent rule |
-| `nvg/synthesis.py` | One line → audio: chunking, `ENGINE_LOCK`, OOM retry |
+| `nvg/synthesis.py` | One line → audio: chunking, `ENGINE_LOCK`, OOM retry; `synthesize_verified()` retries until Whisper hears the right words |
+| `nvg/verify.py` | Whisper pronunciation check: `judge()` (WER; ≤3 words must match exactly), `WhisperVerifier`, `FakeVerifier` |
 | `nvg/text.py` | Cleaning and sentence chunking |
 | `nvg/audio_export.py` | FFmpeg loudnorm/resample/channels/format/tempo |
 | `nvg/sheet_io.py` | Read xlsx/xlsm/xls/csv/ods; atomic progress writes |
@@ -100,6 +101,8 @@ python create_sample_excel.py
 - All GPU work goes through the engine lock, inside `torch.inference_mode()`,
   with `torch.cuda.empty_cache()` after each batch row.
 - Errors in one row never stop the batch; they go in that row's status.
+- Whisper check results go in the sheet's `check` (`ok`, `ok after N tries`,
+  `listen: best of N`) and `heard` columns, never in `status`.
 - Type hints on public functions; dataclasses for settings and requests.
 - Tests use `FakeEngine` and `tmp_path`. FFmpeg tests are skipped with
   `pytest.mark.skipif` when `ffmpeg` isn't on PATH.
