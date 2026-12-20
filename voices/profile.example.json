@@ -1,0 +1,12 @@
+{
+  "display_name": "Bubbles the Fox",
+  "category": "animation",
+  "native_language": "en",
+  "reference_audio": "reference.wav",
+  "exaggeration": 0.7,
+  "cfg_weight": 0.3,
+  "pace": 1.0,
+  "temperature": 0.8,
+  "description": "Bright, bouncy cartoon fox",
+  "tags": ["cute", "high-pitched"]
+}

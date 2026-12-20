@@ -1,0 +1,324 @@
+# Natural Voice Generator: design
+
+Status: draft for review (step 1 of 4). Nothing here is built yet; steps 2 and 3
+implement it.
+
+## 1. Goal
+
+A free, 100% local web app that turns an Excel sheet of voicelines into
+realistic character audio in Dutch (`nl`), French (`fr`) and English (`en`).
+Each character is a cloned voice from a short reference recording. Output is
+WAV, MP3 or OGG, true mono or stereo, 44.1 kHz, normalized to -16 LUFS.
+
+Decisions taken in planning (2026-12-20):
+
+| Topic | Decision |
+|---|---|
+| Hosting | Local only. No paid or online APIs (no ElevenLabs). |
+| Main engine | Chatterbox Multilingual V3 (`ChatterboxMultilingualTTS`) on an NVIDIA GPU (CUDA). |
+| Fallback engine | Pocket TTS (Kyutai), CPU. It supports English, French and Dutch and voice cloning. |
+| Python | 3.11 (the version Chatterbox is developed and tested on). |
+| OS | Windows first; nothing Windows-only in the code. |
+| Input files | `.xlsx`, `.xlsm`, `.xls`, `.csv`, `.ods`. |
+| UI | Gradio, with a custom modern theme (section 8). |
+
+## 2. Project structure
+
+```
+natural-voice-generator/
+├── app.py                      # Entry point: python app.py → opens the Gradio UI
+├── create_sample_excel.py      # Writes samples/voicelines_sample.xlsx
+├── config/
+│   └── settings.toml           # Engine choice, output folder, chunk size, loudness target
+├── nvg/                        # The application package
+│   ├── settings.py             # Loads config/settings.toml into a dataclass
+│   ├── voicebank.py            # Scans voices/, validates profiles → Character objects
+│   ├── engines/
+│   │   ├── base.py             # TTSEngine protocol + GenerationRequest/Result
+│   │   ├── chatterbox_engine.py
+│   │   ├── pocket_engine.py
+│   │   ├── fake_engine.py      # Sine-wave engine for tests and for UI work without a GPU
+│   │   └── factory.py          # Picks engine: "auto" → Chatterbox if CUDA, else Pocket
+│   ├── text.py                 # Cleaning + sentence chunking
+│   ├── emotions.py             # emotion name → exaggeration/cfg_weight/pace adjustments
+│   ├── audio_export.py         # FFmpeg: loudnorm, resample, channels, format, tempo
+│   ├── sheet_io.py             # Read any supported sheet format; write progress copy
+│   ├── batch.py                # Row loop: validate, skip done, generate, export, save status
+│   └── ui/
+│       ├── theme.py            # Custom Gradio theme + CSS
+│       ├── studio_tab.py       # Tab 1: Voice Studio
+│       └── batch_tab.py        # Tab 2: Excel Batch Processor
+├── voices/                     # Voice bank (section 3)
+├── output/                     # Generated jobs (git-ignored)
+├── samples/                    # Sample sheets (git-ignored when generated)
+├── tests/                      # pytest; uses fake_engine, no GPU needed
+├── docs/DESIGN.md
+├── requirements.txt
+├── requirements-dev.txt
+├── pyproject.toml              # ruff + pytest config
+└── CLAUDE.md
+```
+
+The UI layer only calls `batch.py`, `voicebank.py` and the engine factory, so
+the same core can later get a command-line runner without touching Gradio.
+
+## 3. Voice bank
+
+```
+voices/
+├── boys/
+│   └── tim/
+│       ├── reference.wav       # 5–10 s, one speaker, clean, no music
+│       └── profile.json
+├── girls/
+├── men/
+├── women/
+└── animation/
+    └── bubbles_the_fox/
+        ├── reference.wav
+        └── profile.json
+```
+
+The character id is the folder name (lowercase, `a-z0-9_`). The Excel
+`character` column matches it case-insensitively, and also matches
+`display_name`.
+
+`profile.json`:
+
+```json
+{
+  "display_name": "Bubbles the Fox",
+  "category": "animation",
+  "native_language": "en",
+  "reference_audio": "reference.wav",
+  "exaggeration": 0.7,
+  "cfg_weight": 0.3,
+  "pace": 1.0,
+  "temperature": 0.8,
+  "description": "Bright, bouncy cartoon fox",
+  "tags": ["cute", "high-pitched"]
+}
+```
+
+| Field | Required | Range / default | Notes |
+|---|---|---|---|
+| `display_name` | no | folder name | Shown in the UI. |
+| `category` | no | parent folder | One of boys, girls, men, women, animation. |
+| `native_language` | yes | `nl`/`fr`/`en` | Language spoken in `reference.wav`. Drives accent control. |
+| `reference_audio` | no | `reference.wav` | Relative to the character folder. |
+| `exaggeration` | no | 0.25–2.0, default 0.5 | Chatterbox emotion intensity. |
+| `cfg_weight` | no | 0.0–1.0, default 0.5 | Lower = slower, more deliberate; 0 removes accent transfer. |
+| `pace` | no | 0.7–1.3, default 1.0 | Applied after generation with FFmpeg `atempo` (keeps pitch). |
+| `temperature` | no | 0.05–2.0, default 0.8 | Sampling variety. |
+
+A profile that fails validation does not crash the app: the character is
+listed as unavailable with the reason, shown in the UI.
+
+**Consent.** Only clone voices you own or have written permission to use.
+For children's voices that means a parent or guardian's permission. Reference
+`.wav` files are git-ignored by default so recordings never land in the repo by
+accident.
+
+## 4. Engine abstraction
+
+```python
+class TTSEngine(Protocol):
+    name: str
+    sample_rate: int
+    supported_languages: set[str]
+
+    def load(self) -> None: ...                   # heavy; called once
+    def generate(self, req: GenerationRequest) -> np.ndarray: ...  # mono float32
+    def unload(self) -> None: ...
+
+@dataclass
+class GenerationRequest:
+    text: str            # one chunk, already cleaned
+    language: str        # nl / fr / en
+    reference_audio: Path
+    exaggeration: float
+    cfg_weight: float
+    temperature: float
+```
+
+- **ChatterboxEngine**: `ChatterboxMultilingualTTS.from_pretrained(device="cuda", t3_model="v3")`,
+  `generate(text, language_id=..., audio_prompt_path=..., exaggeration=..., cfg_weight=..., temperature=...)`.
+- **PocketEngine**: `TTSModel.load_model(...)`, one model per language loaded
+  lazily (Pocket picks the language at load time), voice states from
+  `get_state_for_audio_prompt(path)` cached per character and exported to
+  `.safetensors` next to the reference so later runs load instantly.
+  Pocket has no exaggeration/cfg controls; those values are ignored and the UI
+  greys out those sliders.
+- **FakeEngine**: returns a short tone per chunk. Used by tests and by
+  `python app.py --engine fake` for UI work on machines without a GPU.
+- **factory**: `engine = "auto" | "chatterbox" | "pocket" | "fake"` in
+  `settings.toml`. `auto` uses Chatterbox when `torch.cuda.is_available()`,
+  otherwise Pocket, and the UI header shows which engine is active.
+
+## 5. Accent control and emotions
+
+Effective settings for one row are built in this order:
+
+1. Character profile defaults.
+2. Emotion preset adjustments (from the `emotion` column).
+3. UI slider overrides (Voice Studio only).
+4. **Accent rule:** if the row language differs from the character's
+   `native_language`, set `cfg_weight = 0.0` (as Resemble recommends) so the
+   reference accent doesn't carry over. The UI shows a small "accent guard on"
+   badge when this fires.
+
+Chatterbox has no emotion parameter, so `emotion` maps to presets:
+
+| emotion | exaggeration | cfg_weight | pace |
+|---|---|---|---|
+| neutral (default) | ±0 | ±0 | ×1.0 |
+| happy | +0.2 | -0.1 | ×1.05 |
+| excited | +0.4 | -0.2 | ×1.1 |
+| sad | -0.1 | +0.1 | ×0.92 |
+| angry | +0.35 | -0.1 | ×1.05 |
+| calm | -0.15 | +0.1 | ×0.95 |
+| scared | +0.3 | -0.15 | ×1.08 |
+
+Values are clamped to the ranges in section 3. Unknown emotions fall back to
+neutral with a warning in the row status. These numbers are starting points
+to tune by ear in step 4.
+
+## 6. Text handling and long lines
+
+- Clean: trim, collapse whitespace, normalize quotes and ellipses, drop
+  control characters.
+- Chunk: split on sentence ends (`.!?…` and `;` as a last resort), pack
+  sentences into chunks of at most `max_chunk_chars` (default 250). A single
+  sentence longer than that is split at commas, then at words.
+- Join chunks with 120 ms of silence, then export once (loudness is measured
+  on the whole line, not per chunk).
+
+## 7. GPU memory strategy
+
+- Load the model **once** at startup (or on first use) and keep it on CUDA.
+- All inference inside `torch.inference_mode()`.
+- One generation at a time: a process-wide lock around the engine, and the
+  Gradio queue set to `default_concurrency_limit=1`, so Studio previews and
+  batch jobs never run on the GPU at the same time.
+- Cache voice conditionals per (character, exaggeration) so the reference clip
+  isn't re-encoded for every row.
+- `torch.cuda.empty_cache()` after every row in batch mode and after a
+  failed generation.
+- On `torch.cuda.OutOfMemoryError`: empty the cache, halve `max_chunk_chars`
+  for that row and retry, down to 80 characters; if it still fails, mark the
+  row `error: out of GPU memory` and continue with the next row.
+
+## 8. Modern UI
+
+Gradio with a custom theme so it looks like a modern app rather than a default
+form:
+
+- **Theme:** custom `gr.themes.Base` with an indigo/violet accent, neutral slate
+  greys, Inter font, rounded 12 px corners, soft shadows. Light and dark mode,
+  following the system setting, with a toggle in the header.
+- **Layout:** a slim header (app name, active engine and GPU name, VRAM use),
+  then two tabs. Wide layout (`fill_width`), content in cards.
+- **Voice Studio:** a grid of character cards (name, category icon, language
+  flag, tags) with filter chips for Boys / Girls / Men / Women / Animation and
+  a search box. Selecting a card opens a side panel with language picker,
+  emotion picker, sliders (exaggeration, cfg weight, pace, temperature) with a
+  "reset to profile" button, a text box with a character counter, a big
+  Generate button, a waveform player, and quick export buttons
+  (WAV/MP3/OGG, mono/stereo). The original reference clip can be played next
+  to the result for comparison.
+- **Batch tab:** drag-and-drop zone, a validation summary before running
+  (rows found, rows already done, errors such as unknown characters with the
+  row numbers), Start / Stop buttons, a progress bar with "row 37 of 120 · ETA
+  4 min", a live table where each row turns green (done), grey (skipped) or red
+  (error), and download buttons for the `.zip` and the updated sheet.
+- Small touches: toast notifications instead of error pop-ups, keyboard
+  shortcut Ctrl+Enter to generate, remembers last character and language in the
+  browser.
+
+All styling lives in `nvg/ui/theme.py` (theme object + CSS string). Note:
+Chatterbox pins Gradio 6.x, where `theme` and `css` are passed to `launch()`
+rather than `gr.Blocks()`; step 3 checks this against the installed version.
+
+## 9. Spreadsheet format and batch processing
+
+Columns (header names case-insensitive, order free):
+
+| Column | Required | Values | Default |
+|---|---|---|---|
+| `id` | yes | unique per row | – |
+| `character` | yes | voice bank id or display name | – |
+| `language` | yes | `nl`, `fr`, `en` (also accepts `NL`, `nl-BE`, `fr_FR`, `Dutch`, `Français`…) | – |
+| `text` | yes | the line | – |
+| `format` | no | `wav`, `mp3`, `ogg` | `wav` |
+| `channels` | no | `mono`/`1`, `stereo`/`2` | `mono` |
+| `emotion` | no | see section 5 | `neutral` |
+| `status` | no | written by the app | empty |
+
+Supported files: `.xlsx`, `.xlsm` (openpyxl), `.xls` (xlrd), `.csv`
+(auto-detects `,` or `;` and UTF-8 or Windows-1252), `.ods` (odfpy). The first
+sheet is used unless one is named `voicelines`. The updated sheet is always
+written back as `.xlsx` (or `.csv` for CSV input).
+
+Batch flow:
+
+1. Read and validate every row up front; show the summary.
+2. Create a job folder `output/<sheet-name>_<short hash of file>/`. Re-uploading
+   the same file reuses the folder, which is how resume works.
+3. For each row: skip if `status == done` **and** its audio file exists;
+   otherwise generate → export → write `status` (`done`, `skipped: empty text`,
+   `error: <reason>`) and save the progress sheet immediately (written to a
+   temp file then renamed, so a crash never corrupts it).
+4. When finished (or stopped), build `voicelines_<job>.zip` with all audio plus
+   the updated sheet.
+
+Output file names: `<id>_<character>_<language>.<format>`, with characters that
+Windows forbids in file names (`\ / : * ? " < > |`) replaced.
+
+## 10. Audio export (FFmpeg)
+
+Raw model audio is written to a temp float WAV, then FFmpeg (via
+`subprocess`, argument list, no shell) does everything in one place:
+
+- Two-pass `loudnorm` to `I=-16:TP=-1.5:LRA=11` (first pass measures, second
+  applies with `linear=true`).
+- `atempo=<pace>` when pace ≠ 1.0.
+- Resample to 44.1 kHz (`-ar 44100`, high-quality `soxr` resampler when
+  available).
+- `-ac 1` (true mono) or `-ac 2` (stereo: the mono voice duplicated to both
+  channels, identical left/right).
+- Codecs: WAV `pcm_s16le`, MP3 `libmp3lame -q:a 2` (~190 kbps VBR), OGG
+  `libvorbis -q:a 6`.
+
+## 11. Edge cases
+
+| Case | Handling |
+|---|---|
+| FFmpeg not on PATH | Checked at startup; the UI shows a banner with install steps; batch Start is disabled; Studio can still preview raw WAV. `settings.toml` can point to a full `ffmpeg.exe` path. |
+| No NVIDIA GPU / CUDA build of PyTorch missing | `auto` falls back to Pocket TTS with a banner explaining why. |
+| Missing reference audio | Character shown as unavailable with the reason; rows using it get `error: reference audio missing`. |
+| Reference clip too short/long, stereo, or odd sample rate | < 3 s: error. 3–5 s or > 15 s: warning (quality may suffer; long clips are trimmed to the first 10 s). Stereo or other rates are converted automatically. |
+| Unknown character in sheet | Listed in the validation summary with row numbers; those rows get `error: unknown character`. Suggests the closest name ("did you mean tim?"). |
+| Invalid or unsupported language code | Normalized if possible (`NL`, `nl-BE`, `Dutch`, `Nederlands`); otherwise `error: unsupported language`. |
+| Empty rows / empty text | Fully empty rows are ignored; empty text gets `skipped: empty text`. |
+| Duplicate `id` | Flagged in validation; later duplicates get `_2`, `_3` suffixes in the file name. |
+| Invalid format/channels | Fall back to defaults with a warning in the status. |
+| Very long text | Chunked (section 6). |
+| CUDA out of memory | Retry with smaller chunks (section 7). |
+| Very short line (one word) | `loudnorm` is unreliable on clips under ~3 s, so the audio is padded with silence for measuring only, then trimmed back. |
+| Sheet open in Excel while running (Windows file lock) | Progress is written to a copy in the job folder, never to the uploaded file, so this can't happen. |
+| Resume partial runs | Same file → same job folder; `done` rows with existing audio are skipped (section 9). |
+| User stops a batch | Current row finishes, progress is saved, zip of what's done is offered. |
+| Model download on first run | Several GB from Hugging Face; the UI shows "downloading model" status. After that everything runs offline. |
+
+## 12. Testing
+
+- Unit tests for text chunking, language normalization, emotion/accent
+  settings, sheet reading for every format, resume logic, and file naming.
+- FFmpeg export tests run when FFmpeg is installed (skipped otherwise), and
+  check sample rate, channel count and loudness of the output with `ffprobe`.
+- Batch tests run end to end with `FakeEngine`. No test needs a GPU.
+
+## 13. Not in scope (for now)
+
+ElevenLabs or any online API, multi-speaker dialogue in one file, training or
+fine-tuning models, running as a public web service.

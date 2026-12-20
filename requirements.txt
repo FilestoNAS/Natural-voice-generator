@@ -1,0 +1,29 @@
+# Natural Voice Generator, Python 3.11
+#
+# STEP 1 (GPU users): install the CUDA build of PyTorch FIRST, matching what
+# chatterbox-tts pins (torch 2.6.0). Pick the CUDA version your driver supports:
+#
+#   pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+#
+# (cu118 and cu126 indexes also exist.) Check it worked with:
+#   python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+#
+# STEP 2: pip install -r requirements.txt
+#
+# CPU-only machines can skip step 1; Pocket TTS will be used automatically.
+#
+# FFmpeg is NOT a pip package. Windows: `winget install Gyan.FFmpeg`, then open
+# a new terminal and check `ffmpeg -version`.
+
+# TTS engines
+chatterbox-tts==0.1.7        # brings gradio, numpy, librosa, transformers (pinned by Resemble)
+pocket-tts>=1.0.2            # CPU fallback (en/fr/nl + voice cloning)
+
+# Spreadsheets
+pandas>=2.2,<3
+openpyxl>=3.1                # .xlsx / .xlsm
+xlrd>=2.0.1                  # .xls
+odfpy>=1.4.1                 # .ods
+
+# Audio helpers
+soundfile>=0.12
