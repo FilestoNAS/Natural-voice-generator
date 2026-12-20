@@ -16,7 +16,7 @@ from nvg.audio_export import ExportOptions, FFmpegError, export_audio
 from nvg.batch import safe_filename
 from nvg.emotions import EMOTION_PRESETS, resolve_line_settings
 from nvg.languages import SUPPORTED_LANGUAGES
-from nvg.synthesis import SynthesisError, synthesize_line
+from nvg.synthesis import SynthesisError, synthesize_verified
 from nvg.ui import html
 from nvg.ui.context import AppContext
 from nvg.voicebank import CATEGORIES, RANGES, VoiceBank, create_character, save_profile_settings
@@ -179,10 +179,16 @@ def build_studio_tab(
                 f'<div class="nvg-hint">{len(SAMPLE_LINES["en"])} characters · '
                 "Ctrl+Enter to generate</div>"
             )
+            use_check = gr.Checkbox(
+                value=ctx.verifier is not None,
+                interactive=ctx.verifier is not None,
+                label="Check pronunciation with Whisper and retry if words are wrong",
+            )
             generate_btn = gr.Button(
                 "✨ Generate voice", variant="primary", size="lg", elem_id="generate-btn"
             )
             preview = gr.Audio(label="Preview", interactive=False, autoplay=True)
+            check_result = gr.HTML("")
             with gr.Group():
                 with gr.Row():
                     fmt = gr.Radio(
@@ -240,7 +246,7 @@ def build_studio_tab(
             return SAMPLE_LINES[lang]
         return gr.update()
 
-    def generate(char_id, lang, emo, line_text, exag, cfg, pace_v, temp):
+    def generate(char_id, lang, emo, line_text, exag, cfg, pace_v, temp, check_on):
         c = ctx.bank.characters.get(char_id or "")
         if c is None:
             raise gr.Error("Pick a voice first.")
@@ -250,7 +256,12 @@ def build_studio_tab(
         line = resolve_line_settings(c, lang, emo, overrides)
         started = time.perf_counter()
         try:
-            result = synthesize_line(ctx.engine, c, lang, line_text, line, ctx.settings.text)
+            verifier = ctx.verifier if check_on else None
+            verified = synthesize_verified(
+                ctx.engine, verifier, c, lang, line_text, line, ctx.settings.text,
+                ctx.settings.verify,
+            )  # fmt: skip
+            result = verified.result
         except SynthesisError as exc:
             raise gr.Error(f"Could not generate: {exc}") from exc
         finally:
@@ -278,8 +289,15 @@ def build_studio_tab(
             except FFmpegError:
                 pass
         duration = result.audio.size / result.sample_rate
-        gr.Info(f"Generated {duration:.1f}s of audio in {seconds:.1f}s")
-        return audio_out, state, gr.update(value=None)
+        tries = f" ({verified.attempts} tries)" if verified.attempts > 1 else ""
+        gr.Info(f"Generated {duration:.1f}s of audio in {seconds:.1f}s{tries}")
+        heard = verified.verification.heard if verified.verification else ""
+        return (
+            audio_out,
+            state,
+            gr.update(value=None),
+            html.verification(verified.check, heard, line_text),
+        )
 
     def export(state: dict | None, fmt_v: str, ch: str):
         if not state:
@@ -373,8 +391,8 @@ def build_studio_tab(
     text.change(count, text, counter)
     generate_btn.click(
         generate,
-        [voice_grid, language, emotion, text, *sliders],
-        [preview, take, export_file],
+        [voice_grid, language, emotion, text, *sliders, use_check],
+        [preview, take, export_file, check_result],
         concurrency_limit=1,
         concurrency_id="engine",
     )

@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from nvg.emotions import LineSettings
 from nvg.engines.base import GenerationRequest, TTSEngine, is_out_of_memory
-from nvg.settings import TextSettings
+from nvg.settings import TextSettings, VerifySettings
 from nvg.text import chunk_text, clean_text
+from nvg.verify import Verification, Verifier, judge
 from nvg.voicebank import Character
 
 #: One generation at a time on the GPU, shared by the Studio and batch jobs.
@@ -90,3 +91,61 @@ def _generate_chunks(
             audio = np.asarray(engine.generate(request), dtype=np.float32).reshape(-1)
             out.append(audio)
     return out
+
+
+@dataclass
+class VerifiedResult:
+    result: SynthesisResult
+    verification: Verification | None  # None when no verifier is used
+    attempts: int
+
+    @property
+    def check(self) -> str:
+        """Short text for the sheet's 'check' column."""
+        if self.verification is None:
+            return ""
+        if not self.verification.passed:
+            return f"listen: best of {self.attempts}"
+        return "ok" if self.attempts == 1 else f"ok after {self.attempts} tries"
+
+
+def verify_audio(
+    verifier: Verifier, audio: np.ndarray, sample_rate: int, language: str, text: str,
+    settings: VerifySettings,
+) -> Verification:  # fmt: skip
+    """Transcribe audio (under the engine lock: Whisper shares the GPU) and judge it."""
+    with ENGINE_LOCK:
+        heard = verifier.transcribe(audio, sample_rate, language)
+    return judge(clean_text(text), heard, settings.max_wer)
+
+
+def synthesize_verified(
+    engine: TTSEngine,
+    verifier: Verifier | None,
+    character: Character,
+    language: str,
+    text: str,
+    line: LineSettings,
+    text_settings: TextSettings,
+    verify_settings: VerifySettings,
+) -> VerifiedResult:
+    """Generate, check with Whisper, and retry with a slightly lower temperature until the
+    words match or max_attempts is reached. Returns the attempt with the lowest error."""
+    if verifier is None:
+        result = synthesize_line(engine, character, language, text, line, text_settings)
+        return VerifiedResult(result, None, 1)
+    best: tuple[SynthesisResult, Verification] | None = None
+    attempts = 0
+    for attempt in range(max(1, verify_settings.max_attempts)):
+        attempts = attempt + 1
+        # Lower temperature on retries: fewer invented words and repetitions.
+        tries_line = replace(line, temperature=max(0.3, line.temperature - 0.15 * attempt))
+        result = synthesize_line(engine, character, language, text, tries_line, text_settings)
+        check = verify_audio(verifier, result.audio, result.sample_rate, language, text,
+                             verify_settings)  # fmt: skip
+        if best is None or check.wer < best[1].wer:
+            best = (result, check)
+        if check.passed:
+            break
+    assert best is not None
+    return VerifiedResult(best[0], best[1], attempts)

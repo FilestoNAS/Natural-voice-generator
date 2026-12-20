@@ -34,6 +34,14 @@ class AudioSettings:
 
 
 @dataclass
+class VerifySettings:
+    enabled: bool = True
+    model: str = "openai/whisper-large-v3-turbo"
+    max_attempts: int = 4  # generations per line before keeping the best one
+    max_wer: float = 0.15  # allowed word error rate for lines longer than 3 words
+
+
+@dataclass
 class PathSettings:
     voices_dir: str = "voices"
     output_dir: str = "output"
@@ -50,6 +58,7 @@ class Settings:
     engine: EngineSettings = field(default_factory=EngineSettings)
     text: TextSettings = field(default_factory=TextSettings)
     audio: AudioSettings = field(default_factory=AudioSettings)
+    verify: VerifySettings = field(default_factory=VerifySettings)
     paths: PathSettings = field(default_factory=PathSettings)
     ui: UISettings = field(default_factory=UISettings)
     root: Path = PROJECT_ROOT
@@ -83,6 +92,7 @@ def load_settings(path: Path | None = None) -> Settings:
         engine=_fill(EngineSettings, data.get("engine", {})),
         text=_fill(TextSettings, data.get("text", {})),
         audio=_fill(AudioSettings, data.get("audio", {})),
+        verify=_fill(VerifySettings, data.get("verify", {})),
         paths=_fill(PathSettings, data.get("paths", {})),
         ui=_fill(UISettings, data.get("ui", {})),
         root=path.resolve().parent.parent if path.exists() else PROJECT_ROOT,

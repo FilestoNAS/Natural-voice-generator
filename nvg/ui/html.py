@@ -36,6 +36,8 @@ def header(ctx: AppContext) -> str:
     gpu = escape(engine.device_description())
     engine_dot = "bad" if ctx.engine_error else ("" if engine.name == "chatterbox" else "warn")
     ff_dot = "" if ctx.ffmpeg else "bad"
+    check_dot = "" if ctx.verifier else "warn"
+    check_label = "Whisper check on" if ctx.verifier else "Whisper check off"
     n = len(ctx.bank.characters)
     voices_dot = "" if n else "warn"
     voices = f"{n} voice" + ("s" if n != 1 else "")
@@ -58,6 +60,7 @@ def header(ctx: AppContext) -> str:
       {escape(engine_names.get(engine.name, engine.name))}</span>
     <span class="nvg-chip">⚡ {gpu}</span>
     <span class="nvg-chip"><span class="nvg-dot {voices_dot}"></span>{voices}</span>
+    <span class="nvg-chip"><span class="nvg-dot {check_dot}"></span>{check_label}</span>
     <span class="nvg-chip"><span class="nvg-dot {ff_dot}"></span>
       FFmpeg {"ready" if ctx.ffmpeg else "missing"}</span>
   </div>
@@ -83,6 +86,14 @@ def banners(ctx: AppContext) -> str:
                 "info",
                 "<b>Test engine.</b> It plays tones instead of voices, for trying "
                 "out the interface.",
+            )
+        )
+    if ctx.verifier_error:
+        out.append(
+            (
+                "warn",
+                f"<b>The Whisper pronunciation check could not start.</b> "
+                f"{escape(ctx.verifier_error)}. Lines are generated without it.",
             )
         )
     if not ctx.ffmpeg:
@@ -174,3 +185,16 @@ def format_eta(seconds: float) -> str:
     if minutes < 60:
         return f"{round(minutes)} min"
     return f"{int(minutes // 60)} h {round(minutes % 60)} min"
+
+
+def verification(check: str, heard: str, intended: str) -> str:
+    """Result line under the Studio preview."""
+    if not check:
+        return ""
+    ok = check.startswith("ok")
+    icon, cls = ("✓", "ok") if ok else ("⚠", "warn")
+    note = check if ok else "words did not match after several tries; listen before using it"
+    return (
+        f'<div class="nvg-verify {cls}"><b>{icon} Whisper heard:</b> “{escape(heard)}”'
+        f"<span>{escape(note)}</span></div>"
+    )

@@ -26,6 +26,12 @@ your own PC; nothing is sent online.
   file again continues where it stopped. `python create_sample_excel.py` makes a
   sample sheet.
 
+- **Pronunciation check:** every line is checked with Whisper speech recognition and
+  generated again when the words don't match (extra words, swallowed sounds). Lines
+  that still don't match after 4 tries are marked *listen* in the `check` column. To
+  repair an earlier run, drop the same sheet in the batch tab and click
+  *Check & fix finished lines*.
+
 Only clone voices you have permission to use (for children: a parent's or guardian's).
 
 More: `docs/DESIGN.md` (design) and `CLAUDE.md` (developer notes).

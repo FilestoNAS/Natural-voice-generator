@@ -158,3 +158,19 @@ def _has_soxr(ffmpeg: str) -> bool:
         except FFmpegError:
             _SOXR_CACHE[ffmpeg] = False
     return _SOXR_CACHE[ffmpeg]
+
+
+def decode_audio(path: Path, ffmpeg: str, sample_rate: int = 16000) -> np.ndarray:
+    """Decode any audio file (wav/mp3/ogg) to mono float32 at sample_rate via FFmpeg."""
+    kwargs: dict[str, object] = {}
+    if hasattr(subprocess, "STARTUPINFO"):
+        kwargs["creationflags"] = _CREATE_NO_WINDOW
+    proc = subprocess.run(
+        [ffmpeg, "-hide_banner", "-nostats", "-i", str(path), "-ac", "1", "-ar",
+         str(sample_rate), "-f", "f32le", "-"],
+        capture_output=True, **kwargs,
+    )  # fmt: skip
+    if proc.returncode != 0:
+        tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
+        raise FFmpegError("could not read audio: " + " ".join(tail))
+    return np.frombuffer(proc.stdout, dtype=np.float32).copy()

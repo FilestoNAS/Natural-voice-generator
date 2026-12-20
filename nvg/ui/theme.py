@@ -147,6 +147,15 @@ footer { display: none !important; }
 #generate-btn { min-height: 54px; font-size: 1.05rem; font-weight: 700; }
 .nvg-hint { font-size: .8rem; color: var(--body-text-color-subdued); text-align: right; }
 
+/* ---------- Whisper check result ---------- */
+.nvg-verify { padding: 10px 14px; border-radius: 12px; font-size: .9rem; display: flex;
+  flex-direction: column; gap: 2px; border: 1px solid; }
+.nvg-verify span { font-size: .8rem; opacity: .8; }
+.nvg-verify.ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+.nvg-verify.warn { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+.dark .nvg-verify.ok { background: #0b2a20; border-color: #14532d; color: #6ee7b7; }
+.dark .nvg-verify.warn { background: #2a2110; border-color: #5c4511; color: #fcd34d; }
+
 /* ---------- batch: stats + progress ---------- */
 .nvg-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 12px; }
@@ -218,6 +227,10 @@ def status_cell_style(value: object) -> str:
         return "color: #dc2626; font-weight: 600"
     if text.startswith("skipped"):
         return "color: #64748b"
+    if text.startswith("listen"):
+        return "color: #d97706; font-weight: 600"
+    if text.startswith("ok") or text == "checked ok":
+        return "color: #059669"
     if text.startswith("generating"):
         return "color: #6366f1; font-weight: 600"
     return ""
