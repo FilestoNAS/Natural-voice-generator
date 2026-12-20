@@ -195,3 +195,87 @@ def load_voice_bank(voices_dir: Path) -> VoiceBank:
                 continue
             bank.characters[character.id] = character
     return bank
+
+
+def slugify(name: str) -> str:
+    """'Bubbles the Fox!' -> 'bubbles_the_fox'."""
+    import unicodedata
+
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "_", ascii_name.lower()).strip("_")
+
+
+def create_character(
+    voices_dir: Path,
+    display_name: str,
+    category: str,
+    native_language: str,
+    source_audio: Path,
+    ffmpeg: str | None = None,
+    description: str = "",
+) -> Character:
+    """Create voices/<category>/<id>/ with reference.wav and profile.json.
+
+    The clip is converted to mono WAV and cut to its first 15 seconds. Raises ValueError
+    with a readable reason; nothing is left behind on failure.
+    """
+    import shutil
+    import subprocess
+
+    import soundfile as sf
+
+    char_id = slugify(display_name)
+    if not char_id:
+        raise ValueError("give the voice a name with at least one letter or digit")
+    if category not in CATEGORIES:
+        raise ValueError(f"category must be one of {', '.join(CATEGORIES)}")
+    native = normalize_language(native_language)
+    existing = [p for c in CATEGORIES if (p := voices_dir / c / char_id).exists()]
+    if existing:
+        raise ValueError(f"a voice called '{char_id}' already exists")
+
+    folder = voices_dir / category / char_id
+    folder.mkdir(parents=True)
+    try:
+        ref = folder / "reference.wav"
+        if ffmpeg:
+            cmd = [ffmpeg, "-hide_banner", "-y", "-i", str(source_audio), "-t", "15",
+                   "-ac", "1", "-c:a", "pcm_s16le", str(ref)]  # fmt: skip
+            proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+            if proc.returncode != 0:
+                raise ValueError("could not read that audio file")
+        else:
+            try:
+                data, sr = sf.read(str(source_audio), always_2d=True)
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError("could not read that audio file (try a .wav)") from exc
+            sf.write(str(ref), data[: int(15 * sr)].mean(axis=1), sr, subtype="PCM_16")
+        profile = {
+            "display_name": display_name.strip(),
+            "category": category,
+            "native_language": native,
+            "reference_audio": "reference.wav",
+            "exaggeration": 0.5,
+            "cfg_weight": 0.5,
+            "pace": 1.0,
+            "temperature": 0.8,
+            "description": description.strip(),
+            "tags": [],
+        }
+        (folder / "profile.json").write_text(
+            json.dumps(profile, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        return load_character(folder, category)
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
+def save_profile_settings(character: Character, **values: float) -> None:
+    """Write tuned exaggeration/cfg_weight/pace/temperature back to profile.json."""
+    path = character.folder / "profile.json"
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    for key, value in values.items():
+        if key in RANGES:
+            data[key] = round(clamp(key, value), 3)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

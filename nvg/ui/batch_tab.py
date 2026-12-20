@@ -1,0 +1,248 @@
+"""Tab 2: Excel Batch Processor. Drop a sheet, check it, run it, download the results."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import gradio as gr
+import pandas as pd
+
+from nvg.audio_export import FFmpegError
+from nvg.batch import BatchPlan, build_zip, plan_batch, run_batch
+from nvg.sheet_io import SUPPORTED_EXTENSIONS, SheetError
+from nvg.ui import html
+from nvg.ui.context import AppContext
+from nvg.ui.theme import status_cell_style
+
+TABLE_COLUMNS = [
+    "row",
+    "id",
+    "character",
+    "language",
+    "text",
+    "format",
+    "channels",
+    "emotion",
+    "status",
+]
+_STOP_EVENTS: dict[str, threading.Event] = {}
+
+
+def plan_table(plan: BatchPlan, live: dict[int, str] | None = None):
+    """Rows for the live table, with colored status cells."""
+    live = live or {}
+    records = []
+    for r in plan.rows:
+        status = live.get(r.index) or str(plan.frame.at[r.index, "status"])
+        if not status:
+            status = (
+                f"error: {r.error}" if r.error else (f"skipped: {r.skip}" if r.skip else "waiting")
+            )
+        text = r.text if len(r.text) <= 80 else r.text[:77] + "…"
+        records.append(
+            [
+                r.row,
+                r.id,
+                r.character.display_name
+                if r.character
+                else str(plan.frame.at[r.index, "character"]),
+                r.language or "?",
+                text,
+                r.fmt,
+                r.channels,
+                r.emotion or "neutral",
+                status,
+            ]
+        )
+    frame = pd.DataFrame(records, columns=TABLE_COLUMNS)
+    return frame.style.map(status_cell_style, subset=["status"])
+
+
+def build_batch_tab(ctx: AppContext) -> None:
+    source = gr.State(None)  # path of the uploaded sheet
+
+    with gr.Row(equal_height=False):
+        with gr.Column(scale=1, min_width=320):
+            upload = gr.File(
+                label="Drop your spreadsheet here",
+                file_types=list(SUPPORTED_EXTENSIONS),
+                type="filepath",
+                elem_classes="nvg-dropzone",
+            )
+            gr.Markdown(
+                "Columns: **id, character, language, text**, and optionally **format** "
+                "(wav/mp3/ogg), **channels** (mono/stereo) and **emotion**. Works with "
+                "`.xlsx` `.xlsm` `.xls` `.csv` `.ods`. Running the same file again picks up "
+                "where it stopped."
+            )
+            with gr.Row():
+                start_btn = gr.Button("▶ Start", variant="primary", size="lg", interactive=False)
+                stop_btn = gr.Button("■ Stop", variant="stop", size="lg", interactive=False)
+            # Always shown; enabled once there are results (visibility toggles proved
+            # unreliable in Gradio 6 after a streaming event).
+            zip_btn = gr.DownloadButton(
+                "⬇️ Download all audio (.zip)", variant="primary", interactive=False
+            )
+            sheet_btn = gr.DownloadButton("⬇️ Download updated sheet", interactive=False)
+            job_info = gr.Markdown(visible=False)
+        with gr.Column(scale=3):
+            summary = gr.HTML(
+                '<div class="nvg-empty">Your rows will appear here after you drop a file.</div>'
+            )
+            progress = gr.HTML("")
+            problems = gr.HTML()
+            table = gr.Dataframe(
+                headers=TABLE_COLUMNS,
+                elem_id="batch-table",
+                interactive=False,
+                wrap=True,
+                visible=False,
+                max_height=520,
+                column_widths=["5%", "9%", "12%", "7%", "34%", "6%", "7%", "8%", "12%"],
+            )
+
+    def load(path: str | None):
+        return load_sheet(ctx, path)
+
+    def start(path: str | None):
+        yield from run_sheet(ctx, path)
+
+    upload.change(
+        load,
+        upload,
+        [
+            source,
+            summary,
+            problems,
+            table,
+            start_btn,
+            zip_btn,
+            sheet_btn,
+            job_info,
+            progress,
+        ],
+    )
+    start_btn.click(
+        start,
+        source,
+        [start_btn, stop_btn, progress, table, zip_btn, sheet_btn, upload, summary],
+        concurrency_limit=1,
+        concurrency_id="engine",
+    ).then(lambda path: show_downloads(ctx, path), source, [zip_btn, sheet_btn])
+    stop_btn.click(stop_run, None, None, queue=False)
+
+
+EMPTY_SUMMARY = '<div class="nvg-empty">Your rows will appear here after you drop a file.</div>'
+
+
+_NO_DOWNLOADS = (gr.update(value=None, interactive=False), gr.update(value=None, interactive=False))
+
+
+def _downloads(plan: BatchPlan) -> tuple[dict, dict]:
+    """(zip button, sheet button) updates with fresh files."""
+    zip_path = build_zip(plan)
+    return (
+        gr.update(value=str(zip_path), interactive=True),
+        gr.update(value=str(plan.progress_path), interactive=True),
+    )
+
+
+def load_sheet(ctx: AppContext, path: str | None) -> list:
+    """Upload handler: validate the sheet and show the summary, problems and table.
+
+    Outputs: source, summary, problems, table, start, zip, sheet, job info, progress.
+    """
+    hidden = gr.update(visible=False)
+    if not path:
+        return [None, EMPTY_SUMMARY, "", hidden, gr.update(interactive=False), *_NO_DOWNLOADS,
+                hidden, ""]  # fmt: skip
+    ctx.reload()
+    try:
+        plan = plan_batch(Path(path), ctx.bank, ctx.settings, ctx.engine.supported_languages)
+    except SheetError as exc:
+        raise gr.Error(str(exc)) from exc
+    s = plan.summary()
+    can_start = bool(ctx.ffmpeg) and s["to_generate"] > 0
+    if not ctx.ffmpeg:
+        gr.Warning("FFmpeg is missing, so the batch can't run yet.")
+    elif s["already_done"] and not s["to_generate"]:
+        gr.Info("Every row is already done. Download the results below.")
+    download_updates = _downloads(plan) if s["already_done"] else _NO_DOWNLOADS
+    return [
+        path,
+        html.stats(s),
+        html.problems(plan.problems()),
+        gr.update(value=plan_table(plan), visible=True),
+        gr.update(interactive=can_start),
+        *download_updates,
+        gr.update(value=f"Saved in `{plan.job_dir}`", visible=True),
+        "",
+    ]
+
+
+def run_sheet(ctx: AppContext, path: str | None) -> Iterator[list]:
+    """Start handler: run the batch, yielding full UI state after every row.
+
+    Outputs: start, stop, progress, table, zip, sheet, upload, summary. The download
+    buttons are filled by show_downloads(), chained after this generator finishes.
+    """
+    if not path:
+        raise gr.Error("Drop a spreadsheet first.")
+    ctx.reload()
+    plan = plan_batch(Path(path), ctx.bank, ctx.settings, ctx.engine.supported_languages)
+    stop = _STOP_EVENTS[str(plan.job_dir)] = threading.Event()
+    total = len(plan.rows)
+    live: dict[int, str] = {}
+    running = [gr.update(interactive=False), gr.update(interactive=True)]
+    yield [*running, html.progress(0, total, "Starting…", "Preparing the first row"),
+           gr.update(value=plan_table(plan)), *_NO_DOWNLOADS, gr.update(interactive=False),
+           html.stats(plan.summary())]  # fmt: skip
+    started = time.perf_counter()
+    generated, finished = 0, 0
+    try:
+        for event in run_batch(plan, ctx.engine, ctx.settings, stop=stop):
+            finished = event.position
+            live[event.row.index] = event.status
+            if event.status != "already done":
+                generated += 1
+            remaining = total - event.position
+            elapsed = time.perf_counter() - started
+            sub = f"Last: {event.row.id} → {event.status}"
+            if remaining and generated:
+                sub += f" · about {html.format_eta(elapsed / generated * remaining)} left"
+            label = f"Row {event.position} of {total}"
+            yield [*running, html.progress(event.position, total, label, sub),
+                   gr.update(value=plan_table(plan, live)), gr.update(), gr.update(),
+                   gr.update(interactive=False), html.stats(plan.summary())]  # fmt: skip
+    except FFmpegError as exc:
+        raise gr.Error(str(exc)) from exc
+    finally:
+        _STOP_EVENTS.pop(str(plan.job_dir), None)
+    stopped = stop.is_set() and finished < total
+    s = plan.summary()
+    label = "Stopped" if stopped else "Finished"
+    sub = f"{s['already_done']} of {total} rows done"
+    if s["errors"]:
+        sub += f" · {s['errors']} with errors (see the table)"
+    (gr.Warning if stopped else gr.Info)(f"{label}: {sub}")
+    yield [gr.update(interactive=s["to_generate"] > 0), gr.update(interactive=False),
+           html.progress(finished if stopped else total, total, label, sub),
+           gr.update(value=plan_table(plan, live)), gr.update(), gr.update(),
+           gr.update(interactive=True), html.stats(s)]  # fmt: skip
+
+
+def show_downloads(ctx: AppContext, path: str | None) -> tuple[dict, dict]:
+    """Build the zip and reveal the download buttons (runs after the batch generator)."""
+    if not path:
+        return _NO_DOWNLOADS
+    plan = plan_batch(Path(path), ctx.bank, ctx.settings, ctx.engine.supported_languages)
+    return _downloads(plan) if plan.summary()["already_done"] else _NO_DOWNLOADS
+
+
+def stop_run() -> None:
+    for event in list(_STOP_EVENTS.values()):
+        event.set()
+    gr.Info("Stopping after the current row…")

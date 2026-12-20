@@ -1,6 +1,6 @@
 # Natural Voice Generator: design
 
-Status: step 2 of 4 built (core engine). Step 3 builds the UI.
+Status: steps 1–3 built (design, core engine, UI). Step 4 is the first run on the owner's PC.
 
 ## 1. Goal
 
@@ -239,9 +239,16 @@ form:
   shortcut Ctrl+Enter to generate, remembers last character and language in the
   browser.
 
-All styling lives in `nvg/ui/theme.py` (theme object + CSS string). Note:
-Chatterbox pins Gradio 6.x, where `theme` and `css` are passed to `launch()`
-rather than `gr.Blocks()`; step 3 checks this against the installed version.
+Also built: a **New voice** panel (name, category, language, upload or record a
+clip; it creates the folder, converts the clip to mono WAV cut to 15 s and writes
+`profile.json`), **Save as voice defaults** (writes the sliders to `profile.json`),
+**Rescan voices**, and a preview that is already loudness-normalized so it sounds
+like the export. Download buttons in the batch tab stay visible and are enabled once
+results exist.
+
+All styling lives in `nvg/ui/theme.py` (theme object + CSS string). Gradio 6.8 takes
+`theme`, `css` and `head` in `launch()` (see `nvg/ui/app.py:launch_kwargs`). Fonts are
+system fonts and Gradio analytics are off, so the UI makes no online requests.
 
 ## 9. Spreadsheet format and batch processing
 
