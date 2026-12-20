@@ -27,8 +27,8 @@ echo [2/3] Installing the app's libraries ...
 %PY% -m pip install -r requirements.txt
 if errorlevel 1 goto fail
 echo.
-echo [3/3] Installing Chatterbox (without its old PyTorch pin) ...
-%PY% -m pip install chatterbox-tts==0.1.7 --no-deps
+echo [3/3] Installing Chatterbox Multilingual V3 (without its old PyTorch pin) ...
+%PY% -m pip install --force-reinstall --no-deps "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@ab55923c27757c90cfcc407baa57dc25a7d25217"
 if errorlevel 1 goto fail
 echo.
 %PY% check_setup.py

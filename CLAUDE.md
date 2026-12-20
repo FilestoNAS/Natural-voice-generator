@@ -28,7 +28,8 @@ the same PR when behavior changes.
 - Owner's GPU: RTX 5070 Ti 16 GB (Blackwell, sm_120) → PyTorch 2.7.1 + CUDA 12.8.
   chatterbox-tts pins torch 2.6 (no Blackwell support), so it is installed with
   `--no-deps` and its dependencies live in `requirements.txt` (numpy raised to 2.x
-  because pocket-tts needs it).
+  because pocket-tts needs it). Installed from a pinned GitHub commit: PyPI 0.1.7 has no
+  `t3_model` argument (V2 only). `ChatterboxEngine` passes `t3_model` only if supported.
 - Owner runs Windows. Use `pathlib`, no hard-coded `/` paths, no POSIX-only calls.
 
 ## Key paths
@@ -66,7 +67,7 @@ py -3.11 -m venv .venv
 .venv\Scripts\activate
 pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements-dev.txt
-pip install chatterbox-tts==0.1.7 --no-deps
+pip install --no-deps "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@ab55923c27757c90cfcc407baa57dc25a7d25217"
 python check_setup.py
 
 # Run
