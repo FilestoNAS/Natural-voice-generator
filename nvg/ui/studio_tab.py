@@ -19,7 +19,15 @@ from nvg.languages import SUPPORTED_LANGUAGES
 from nvg.synthesis import SynthesisError, synthesize_verified
 from nvg.ui import html
 from nvg.ui.context import AppContext
-from nvg.voicebank import CATEGORIES, RANGES, VoiceBank, create_character, save_profile_settings
+from nvg.voicebank import (
+    CATEGORIES,
+    RANGES,
+    VoiceBank,
+    create_character,
+    delete_character,
+    move_character,
+    save_profile_settings,
+)
 
 ALL = "all"
 CATEGORY_FILTERS = [("✨ All", ALL)] + [
@@ -129,6 +137,24 @@ def build_studio_tab(
             reference_audio = gr.Audio(
                 label="Original clip", interactive=False, visible=False, buttons=[]
             )
+            with gr.Accordion("⚙️ Manage voice", open=False):
+                with gr.Row():
+                    move_category = gr.Dropdown(
+                        [(html.CATEGORY_LABELS[c], c) for c in CATEGORIES],
+                        label="Category",
+                        scale=2,
+                    )
+                    move_btn = gr.Button("Move", scale=1, min_width=90)
+                with gr.Row():
+                    delete_confirm = gr.Checkbox(label="Yes, delete this voice", scale=2)
+                    delete_btn = gr.Button(
+                        "🗑️ Delete voice", variant="stop", interactive=False, scale=1
+                    )
+                gr.Markdown(
+                    "Deleted voices go to `voices/_deleted/`. To restore one, move its folder "
+                    "back into a category folder and click *Rescan voices*.",
+                    elem_classes="nvg-hint-left",
+                )
             language = gr.Radio(
                 LANGUAGE_CHOICES, value="en", label="Language", elem_classes="nvg-pills"
             )
@@ -367,13 +393,74 @@ def build_studio_tab(
             *shell_values(),
         ]
 
+    def move(char_id, new_cat, filt, query, lang, emo):
+        c = ctx.bank.characters.get(char_id or "")
+        if c is None:
+            raise gr.Error("Pick a voice first.")
+        if not new_cat:
+            raise gr.Error("Choose a category.")
+        try:
+            moved = move_character(ctx.settings.voices_dir, c, new_cat)
+        except (ValueError, OSError) as exc:
+            raise gr.Error(f"Could not move the voice: {exc}") from exc
+        ctx.reload()
+        gr.Info(f"{moved.display_name} moved to {html.CATEGORY_LABELS[new_cat]}")
+        choices = voice_choices(ctx.bank, filt, query)
+        ids = [v for _, v in choices]
+        grid = gr.update(choices=choices, value=moved.id if moved.id in ids else None)
+        line = resolve_line_settings(moved, lang, emo)
+        panel_html = html.character_panel(moved, line, lang)
+        ref = gr.update(value=str(moved.reference_audio))
+        return [grid, "" if choices else NO_MATCH_HTML, panel_html, ref, *shell_values()]
+
+    def delete(char_id, confirmed, filt, query):
+        c = ctx.bank.characters.get(char_id or "")
+        if c is None:
+            raise gr.Error("Pick a voice first.")
+        if not confirmed:
+            raise gr.Error("Tick 'Yes, delete this voice' first.")
+        try:
+            delete_character(ctx.settings.voices_dir, c)
+        except OSError as exc:
+            raise gr.Error(f"Could not delete the voice: {exc}") from exc
+        ctx.reload()
+        gr.Info(f"{c.display_name} deleted (kept in voices/_deleted)")
+        choices = voice_choices(ctx.bank, filt, query)
+        return [
+            gr.update(choices=choices, value=None),
+            "" if choices else NO_MATCH_HTML,
+            html.character_panel(None, None, "en"),
+            gr.update(value=None),
+            gr.update(value=False),
+            *shell_values(),
+        ]
+
     # ---------------- wiring ----------------
     category.change(refresh_grid, [category, search, voice_grid], [voice_grid, no_voices])
     search.change(refresh_grid, [category, search, voice_grid], [voice_grid, no_voices])
     rescan.click(do_rescan, [category, search, voice_grid], [voice_grid, no_voices, *refresh_shell])
     voice_grid.change(
         select, [voice_grid, language, emotion], [panel, reference_audio, *sliders]
-    ).then(remember, [voice_grid, language], last_choice)
+    ).then(remember, [voice_grid, language], last_choice).then(
+        lambda cid: [
+            gr.update(value=ctx.bank.characters[cid].category if cid in ctx.bank.characters
+                      else None),
+            gr.update(value=False),
+        ],
+        voice_grid,
+        [move_category, delete_confirm],
+    )  # fmt: skip
+    delete_confirm.change(lambda ok: gr.update(interactive=bool(ok)), delete_confirm, delete_btn)
+    move_btn.click(
+        move,
+        [voice_grid, move_category, category, search, language, emotion],
+        [voice_grid, no_voices, panel, reference_audio, *refresh_shell],
+    )
+    delete_btn.click(
+        delete,
+        [voice_grid, delete_confirm, category, search],
+        [voice_grid, no_voices, panel, reference_audio, delete_confirm, *refresh_shell],
+    )
     emotion.change(
         lambda cid, emo, lang: _slider_updates(ctx, cid, emo, lang),
         [voice_grid, emotion, language],

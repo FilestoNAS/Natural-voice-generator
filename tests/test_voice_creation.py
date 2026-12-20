@@ -49,3 +49,35 @@ def test_save_profile_settings(bank):
     save_profile_settings(tim, exaggeration=0.9, cfg_weight=5, pace=1.1, other=3)
     data = json.loads((tim.folder / "profile.json").read_text())
     assert data["exaggeration"] == 0.9 and data["cfg_weight"] == 1.0 and "other" not in data
+
+
+def test_move_character(bank, settings):
+    from nvg.voicebank import move_character
+
+    tim = bank.characters["tim"]
+    moved = move_character(settings.voices_dir, tim, "animation")
+    assert moved.category == "animation" and moved.folder.parent.name == "animation"
+    assert not tim.folder.exists()
+    reloaded = load_voice_bank(settings.voices_dir)
+    assert reloaded.characters["tim"].category == "animation"
+    assert json.loads((moved.folder / "profile.json").read_text())["category"] == "animation"
+    with pytest.raises(ValueError):
+        move_character(settings.voices_dir, moved, "aliens")
+
+
+def test_move_refuses_to_overwrite(bank, settings):
+    from nvg.voicebank import move_character
+
+    (settings.voices_dir / "men" / "tim").mkdir(parents=True)
+    with pytest.raises(ValueError, match="already a voice folder"):
+        move_character(settings.voices_dir, bank.characters["tim"], "men")
+
+
+def test_delete_character_goes_to_trash(bank, settings):
+    from nvg.voicebank import TRASH_DIR, delete_character
+
+    trash_path = delete_character(settings.voices_dir, bank.characters["lily"])
+    assert trash_path.parent.name == TRASH_DIR and (trash_path / "profile.json").exists()
+    reloaded = load_voice_bank(settings.voices_dir)
+    assert "lily" not in reloaded.characters
+    assert all(u.id != "lily" for u in reloaded.unavailable)

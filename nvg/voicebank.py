@@ -279,3 +279,38 @@ def save_profile_settings(character: Character, **values: float) -> None:
         if key in RANGES:
             data[key] = round(clamp(key, value), 3)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+TRASH_DIR = "_deleted"  # inside voices/; ignored by the loader
+
+
+def move_character(voices_dir: Path, character: Character, new_category: str) -> Character:
+    """Move a voice to another category folder and update its profile.json."""
+    import shutil
+
+    if new_category not in CATEGORIES:
+        raise ValueError(f"category must be one of {', '.join(CATEGORIES)}")
+    if new_category == character.category and character.folder.parent.name == new_category:
+        return character
+    target = voices_dir / new_category / character.folder.name
+    if target.exists():
+        raise ValueError(f"there is already a voice folder '{target.name}' in {new_category}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(character.folder), str(target))
+    profile_path = target / "profile.json"
+    data = json.loads(profile_path.read_text(encoding="utf-8-sig"))
+    data["category"] = new_category
+    profile_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return load_character(target, new_category)
+
+
+def delete_character(voices_dir: Path, character: Character) -> Path:
+    """Move a voice to voices/_deleted/<id>_<timestamp> (restorable by moving it back)."""
+    import shutil
+    import time
+
+    trash = voices_dir / TRASH_DIR
+    trash.mkdir(parents=True, exist_ok=True)
+    target = trash / f"{character.folder.name}_{time.strftime('%Y%m%d_%H%M%S')}"
+    shutil.move(str(character.folder), str(target))
+    return target
