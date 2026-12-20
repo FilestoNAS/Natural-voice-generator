@@ -1,7 +1,6 @@
 # Natural Voice Generator: design
 
-Status: draft for review (step 1 of 4). Nothing here is built yet; steps 2 and 3
-implement it.
+Status: step 2 of 4 built (core engine). Step 3 builds the UI.
 
 ## 1. Goal
 
@@ -19,6 +18,7 @@ Decisions taken in planning (2026-12-20):
 | Fallback engine | Pocket TTS (Kyutai), CPU. It supports English, French and Dutch and voice cloning. |
 | Python | 3.11 (the version Chatterbox is developed and tested on). |
 | OS | Windows first; nothing Windows-only in the code. |
+| GPU | Owner has an RTX 5070 Ti 16 GB (Blackwell). Needs PyTorch 2.7+ with CUDA 12.8, so chatterbox-tts is installed with `--no-deps` (it pins torch 2.6). |
 | Input files | `.xlsx`, `.xlsm`, `.xls`, `.csv`, `.ods`. |
 | UI | Gradio, with a custom modern theme (section 8). |
 
@@ -28,6 +28,7 @@ Decisions taken in planning (2026-12-20):
 natural-voice-generator/
 ├── app.py                      # Entry point: python app.py → opens the Gradio UI
 ├── create_sample_excel.py      # Writes samples/voicelines_sample.xlsx
+├── check_setup.py              # Checks Python, PyTorch/GPU, packages, FFmpeg, voice bank
 ├── config/
 │   └── settings.toml           # Engine choice, output folder, chunk size, loudness target
 ├── nvg/                        # The application package
@@ -39,6 +40,8 @@ natural-voice-generator/
 │   │   ├── pocket_engine.py
 │   │   ├── fake_engine.py      # Sine-wave engine for tests and for UI work without a GPU
 │   │   └── factory.py          # Picks engine: "auto" → Chatterbox if CUDA, else Pocket
+│   ├── languages.py            # nl/fr/en normalization
+│   ├── synthesis.py            # One line → audio: chunks, engine lock, OOM retry
 │   ├── text.py                 # Cleaning + sentence chunking
 │   ├── emotions.py             # emotion name → exaggeration/cfg_weight/pace adjustments
 │   ├── audio_export.py         # FFmpeg: loudnorm, resample, channels, format, tempo
@@ -127,14 +130,15 @@ class TTSEngine(Protocol):
     sample_rate: int
     supported_languages: set[str]
 
-    def load(self) -> None: ...                   # heavy; called once
+    def load(self) -> None: ...  # heavy; called once
     def generate(self, req: GenerationRequest) -> np.ndarray: ...  # mono float32
     def unload(self) -> None: ...
 
+
 @dataclass
 class GenerationRequest:
-    text: str            # one chunk, already cleaned
-    language: str        # nl / fr / en
+    text: str  # one chunk, already cleaned
+    language: str  # nl / fr / en
     reference_audio: Path
     exaggeration: float
     cfg_weight: float
@@ -253,6 +257,7 @@ Columns (header names case-insensitive, order free):
 | `channels` | no | `mono`/`1`, `stereo`/`2` | `mono` |
 | `emotion` | no | see section 5 | `neutral` |
 | `status` | no | written by the app | empty |
+| `file` | no | written by the app: the audio file name | empty |
 
 Supported files: `.xlsx`, `.xlsm` (openpyxl), `.xls` (xlrd), `.csv`
 (auto-detects `,` or `;` and UTF-8 or Windows-1252), `.ods` (odfpy). The first

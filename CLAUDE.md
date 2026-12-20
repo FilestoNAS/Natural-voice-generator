@@ -13,7 +13,7 @@ the same PR when behavior changes.
 ## Status
 
 - Step 1 (done): design, skeleton, sample sheet script.
-- Step 2: core engine (`nvg/` minus `nvg/ui/`) with tests.
+- Step 2 (done): core engine (`nvg/` minus `nvg/ui/`) with tests, `check_setup.py`.
 - Step 3: Gradio UI (`nvg/ui/`, `app.py`).
 - Step 4: first run on the owner's Windows PC with a real GPU.
 
@@ -25,6 +25,10 @@ the same PR when behavior changes.
 - Gradio (version pinned by chatterbox-tts, currently 6.x).
 - pandas + openpyxl / xlrd / odfpy for sheets.
 - FFmpeg through `subprocess` with an argument list. Never `shell=True`.
+- Owner's GPU: RTX 5070 Ti 16 GB (Blackwell, sm_120) → PyTorch 2.7.1 + CUDA 12.8.
+  chatterbox-tts pins torch 2.6 (no Blackwell support), so it is installed with
+  `--no-deps` and its dependencies live in `requirements.txt` (numpy raised to 2.x
+  because pocket-tts needs it).
 - Owner runs Windows. Use `pathlib`, no hard-coded `/` paths, no POSIX-only calls.
 
 ## Key paths
@@ -36,7 +40,9 @@ the same PR when behavior changes.
 | `nvg/engines/base.py` | `TTSEngine` protocol, `GenerationRequest` |
 | `nvg/engines/factory.py` | Engine selection (`auto` → CUDA ? Chatterbox : Pocket) |
 | `nvg/voicebank.py` | Loads `voices/<category>/<id>/profile.json` |
+| `nvg/languages.py` | `normalize_language()` → nl/fr/en |
 | `nvg/emotions.py` | Emotion presets + accent rule |
+| `nvg/synthesis.py` | One line → audio: chunking, `ENGINE_LOCK`, OOM retry |
 | `nvg/text.py` | Cleaning and sentence chunking |
 | `nvg/audio_export.py` | FFmpeg loudnorm/resample/channels/format/tempo |
 | `nvg/sheet_io.py` | Read xlsx/xlsm/xls/csv/ods; atomic progress writes |
@@ -45,6 +51,7 @@ the same PR when behavior changes.
 | `nvg/ui/studio_tab.py`, `nvg/ui/batch_tab.py` | The two tabs |
 | `voices/` | Voice bank; `profile.example.json` is the canonical profile |
 | `create_sample_excel.py` | Writes `samples/voicelines_sample.xlsx` |
+| `check_setup.py` | OK/WARN/FAIL report: Python, PyTorch, GPU, packages, FFmpeg, voices |
 | `tests/` | pytest, no GPU required |
 
 ## Commands
@@ -53,8 +60,10 @@ the same PR when behavior changes.
 # Setup (Windows, from the repo root)
 py -3.11 -m venv .venv
 .venv\Scripts\activate
-pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements-dev.txt
+pip install chatterbox-tts==0.1.7 --no-deps
+python check_setup.py
 
 # Run
 python app.py                     # opens http://127.0.0.1:7860
@@ -101,9 +110,21 @@ Profile (`voices/profile.example.json`):
 FFmpeg call shape (second loudnorm pass):
 
 ```python
-cmd = [ffmpeg, "-y", "-i", str(src),
-       "-af", f"loudnorm=I=-16:TP=-1.5:LRA=11:measured_I=...:linear=true,aresample=44100",
-       "-ac", "1", "-c:a", "libmp3lame", "-q:a", "2", str(dst)]
+cmd = [
+    ffmpeg,
+    "-y",
+    "-i",
+    str(src),
+    "-af",
+    f"loudnorm=I=-16:TP=-1.5:LRA=11:measured_I=...:linear=true,aresample=44100",
+    "-ac",
+    "1",
+    "-c:a",
+    "libmp3lame",
+    "-q:a",
+    "2",
+    str(dst),
+]
 subprocess.run(cmd, check=True, capture_output=True)
 ```
 
@@ -117,5 +138,6 @@ subprocess.run(cmd, check=True, capture_output=True)
 - Do not write to the user's uploaded spreadsheet in place.
 - Do not import `torch` at module top level in files the tests import without
   a GPU path; import it inside the engine that needs it.
-- Do not change Gradio/transformers/torch versions pinned by chatterbox-tts.
+- Do not change Gradio/transformers versions pinned by chatterbox-tts, and do not
+  install chatterbox-tts without `--no-deps` (it would downgrade torch to 2.6).
 - Do not put styling in tab files; it belongs in `nvg/ui/theme.py`.
