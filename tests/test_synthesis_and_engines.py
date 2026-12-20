@@ -76,3 +76,33 @@ def test_factory(settings):
         create_engine(settings, "elevenlabs")
     choice = create_engine(settings, "auto")  # no CUDA in CI → Pocket fallback, not loaded
     assert choice.engine.name in {"chatterbox", "pocket"} and choice.reason
+
+
+def test_chatterbox_cache_follows_replaced_reference(tmp_path):
+    """A voice deleted and recreated at the same path must not reuse the old voice."""
+    import os
+
+    from nvg.engines.chatterbox_engine import ChatterboxEngine
+
+    class Model:
+        def __init__(self):
+            self.prepared = 0
+            self.conds = None
+
+        def prepare_conditionals(self, path, exaggeration):
+            self.prepared += 1
+            self.conds = f"conds-{self.prepared}"
+
+    ref = tmp_path / "reference.wav"
+    ref.write_bytes(b"old voice")
+    engine = ChatterboxEngine()
+    engine._model = Model()
+    engine._use_reference(ref, 0.5)
+    engine._use_reference(ref, 0.5)
+    assert engine._model.prepared == 1
+
+    ref.write_bytes(b"a different, new voice")
+    os.utime(ref, ns=(ref.stat().st_atime_ns, ref.stat().st_mtime_ns + 1_000_000_000))
+    engine._use_reference(ref, 0.5)
+    assert engine._model.prepared == 2
+    assert engine._model.conds == "conds-2"

@@ -16,3 +16,7 @@ samples/*.xlsx
 voices/**/*.wav
 voices/**/*.mp3
 voices/**/*.flac
+
+# Voices deleted from the app (kept for restoring) and engine voice caches
+voices/_deleted/
+voices/**/*.safetensors

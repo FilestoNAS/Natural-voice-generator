@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from nvg.engines.base import GenerationRequest
+from nvg.engines.base import GenerationRequest, reference_key
 
 
 class ChatterboxEngine:
@@ -20,7 +20,7 @@ class ChatterboxEngine:
         self.t3_model = t3_model
         self.sample_rate = 24000
         self._model: Any = None
-        self._conds: dict[Path, Any] = {}  # reference clip -> prepared conditionals
+        self._conds: dict[tuple[Path, int, int], Any] = {}  # reference clip -> conditionals
 
     def load(self) -> None:
         if self._model is not None:
@@ -42,9 +42,9 @@ class ChatterboxEngine:
         self.sample_rate = int(self._model.sr)
 
     def _use_reference(self, reference: Path, exaggeration: float) -> None:
-        key = reference.resolve()
+        key = reference_key(reference)
         if key not in self._conds:
-            self._model.prepare_conditionals(str(key), exaggeration=exaggeration)
+            self._model.prepare_conditionals(str(key[0]), exaggeration=exaggeration)
             self._conds[key] = self._model.conds
         self._model.conds = self._conds[key]
 

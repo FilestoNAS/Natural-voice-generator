@@ -43,3 +43,14 @@ class TTSEngine(Protocol):
 def is_out_of_memory(exc: BaseException) -> bool:
     """Detect CUDA OOM without importing torch."""
     return type(exc).__name__ == "OutOfMemoryError" or "out of memory" in str(exc).lower()
+
+
+def reference_key(reference: Path) -> tuple[Path, int, int]:
+    """Cache key for a reference clip that changes when the file is replaced.
+
+    A deleted voice can be recreated under the same name and path; keying on the
+    path alone would keep using the old voice.
+    """
+    path = reference.resolve()
+    stat = path.stat()
+    return path, stat.st_mtime_ns, stat.st_size

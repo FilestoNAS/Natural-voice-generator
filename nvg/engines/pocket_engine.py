@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from nvg.engines.base import GenerationRequest
+from nvg.engines.base import GenerationRequest, reference_key
 
 # Pocket TTS loads one model per language
 POCKET_LANGUAGE = {"en": "english", "fr": "french", "nl": "dutch"}
@@ -21,7 +21,7 @@ class PocketEngine:
     def __init__(self) -> None:
         self.sample_rate = 24000
         self._models: dict[str, Any] = {}
-        self._voices: dict[tuple[str, Path], Any] = {}
+        self._voices: dict[tuple[str, Path, int, int], Any] = {}
 
     def load(self) -> None:
         self._model_for("en")  # load English eagerly so errors show at startup
@@ -35,7 +35,7 @@ class PocketEngine:
         return self._models[language]
 
     def _voice_state(self, language: str, reference: Path) -> Any:
-        key = (language, reference.resolve())
+        key = (language, *reference_key(reference))
         if key not in self._voices:
             model = self._model_for(language)
             cached = reference.with_name(f"{reference.stem}.pocket-{language}.safetensors")
