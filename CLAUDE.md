@@ -1,0 +1,121 @@
+# CLAUDE.md: Natural Voice Generator
+
+## What this app does
+
+A free, local Gradio web app that turns a spreadsheet of voicelines into
+realistic character audio in Dutch (`nl`), French (`fr`) and English (`en`).
+Each character is a cloned voice from a 5–10 s reference clip in `voices/`.
+Output: WAV/MP3/OGG, true mono or stereo, 44.1 kHz, -16 LUFS.
+
+Full design: `docs/DESIGN.md`. Read it before changing behavior; update it in
+the same PR when behavior changes.
+
+## Status
+
+- Step 1 (done): design, skeleton, sample sheet script.
+- Step 2: core engine (`nvg/` minus `nvg/ui/`) with tests.
+- Step 3: Gradio UI (`nvg/ui/`, `app.py`).
+- Step 4: first run on the owner's Windows PC with a real GPU.
+
+## Stack
+
+- Python 3.11 (Chatterbox is tested on 3.11; don't use 3.12+ features).
+- Engines: `chatterbox-tts` (`ChatterboxMultilingualTTS`, CUDA) and
+  `pocket-tts` (CPU fallback). `FakeEngine` for tests.
+- Gradio (version pinned by chatterbox-tts, currently 6.x).
+- pandas + openpyxl / xlrd / odfpy for sheets.
+- FFmpeg through `subprocess` with an argument list. Never `shell=True`.
+- Owner runs Windows. Use `pathlib`, no hard-coded `/` paths, no POSIX-only calls.
+
+## Key paths
+
+| Path | Purpose |
+|---|---|
+| `app.py` | Entry point. `python app.py [--engine auto|chatterbox|pocket|fake]` |
+| `config/settings.toml` | Engine, chunking, loudness, ffmpeg path, port |
+| `nvg/engines/base.py` | `TTSEngine` protocol, `GenerationRequest` |
+| `nvg/engines/factory.py` | Engine selection (`auto` → CUDA ? Chatterbox : Pocket) |
+| `nvg/voicebank.py` | Loads `voices/<category>/<id>/profile.json` |
+| `nvg/emotions.py` | Emotion presets + accent rule |
+| `nvg/text.py` | Cleaning and sentence chunking |
+| `nvg/audio_export.py` | FFmpeg loudnorm/resample/channels/format/tempo |
+| `nvg/sheet_io.py` | Read xlsx/xlsm/xls/csv/ods; atomic progress writes |
+| `nvg/batch.py` | Row loop with skip/resume and per-row status |
+| `nvg/ui/theme.py` | All UI styling (theme + CSS) |
+| `nvg/ui/studio_tab.py`, `nvg/ui/batch_tab.py` | The two tabs |
+| `voices/` | Voice bank; `profile.example.json` is the canonical profile |
+| `create_sample_excel.py` | Writes `samples/voicelines_sample.xlsx` |
+| `tests/` | pytest, no GPU required |
+
+## Commands
+
+```bash
+# Setup (Windows, from the repo root)
+py -3.11 -m venv .venv
+.venv\Scripts\activate
+pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+pip install -r requirements-dev.txt
+
+# Run
+python app.py                     # opens http://127.0.0.1:7860
+python app.py --engine fake       # UI work without a GPU
+
+# Checks (all must pass before a PR)
+ruff check .
+ruff format --check .
+pytest
+python create_sample_excel.py
+```
+
+## Conventions
+
+- Layers: `nvg/ui/` may import from `nvg/`; nothing in `nvg/` outside `ui/`
+  imports Gradio. Engines don't know about spreadsheets; `batch.py` doesn't
+  know about Gradio.
+- Engines return mono float32 numpy audio at their own sample rate. Only
+  `audio_export.py` resamples, normalizes, sets channels and encodes.
+- Settings precedence per row: profile → emotion preset → UI overrides →
+  accent rule (row language ≠ `native_language` ⇒ `cfg_weight = 0.0`).
+  Clamp to the ranges in DESIGN.md section 3.
+- Row status strings: `done`, `skipped: <reason>`, `error: <reason>`.
+  Lowercase, short, user-readable.
+- Output file name: `<id>_<character>_<language>.<format>`, sanitized for
+  Windows.
+- Progress sheet is saved after **every** row via temp file + rename.
+- All GPU work goes through the engine lock, inside `torch.inference_mode()`,
+  with `torch.cuda.empty_cache()` after each batch row.
+- Errors in one row never stop the batch; they go in that row's status.
+- Type hints on public functions; dataclasses for settings and requests.
+- Tests use `FakeEngine` and `tmp_path`. FFmpeg tests are skipped with
+  `pytest.mark.skipif` when `ffmpeg` isn't on PATH.
+
+## Canonical examples
+
+Profile (`voices/profile.example.json`):
+
+```json
+{"display_name": "Bubbles the Fox", "category": "animation", "native_language": "en",
+ "exaggeration": 0.7, "cfg_weight": 0.3, "pace": 1.0, "temperature": 0.8}
+```
+
+FFmpeg call shape (second loudnorm pass):
+
+```python
+cmd = [ffmpeg, "-y", "-i", str(src),
+       "-af", f"loudnorm=I=-16:TP=-1.5:LRA=11:measured_I=...:linear=true,aresample=44100",
+       "-ac", "1", "-c:a", "libmp3lame", "-q:a", "2", str(dst)]
+subprocess.run(cmd, check=True, capture_output=True)
+```
+
+## Do not
+
+- Do not add paid or online TTS APIs (ElevenLabs etc.) unless the owner asks.
+- Do not commit reference recordings or generated audio (`voices/**/*.wav`,
+  `output/` are git-ignored; keep it that way).
+- Do not use `shell=True`, `os.system`, or pydub for FFmpeg.
+- Do not load the TTS model more than once per process, or per request.
+- Do not write to the user's uploaded spreadsheet in place.
+- Do not import `torch` at module top level in files the tests import without
+  a GPU path; import it inside the engine that needs it.
+- Do not change Gradio/transformers/torch versions pinned by chatterbox-tts.
+- Do not put styling in tab files; it belongs in `nvg/ui/theme.py`.

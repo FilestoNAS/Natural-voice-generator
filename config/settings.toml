@@ -1,0 +1,26 @@
+# Natural Voice Generator settings
+
+[engine]
+# auto = Chatterbox on CUDA if available, else Pocket TTS. Also: chatterbox, pocket, fake
+name = "auto"
+chatterbox_model = "v3"
+
+[text]
+max_chunk_chars = 250
+chunk_silence_ms = 120
+
+[audio]
+sample_rate = 44100
+loudness_lufs = -16.0
+true_peak_db = -1.5
+# Leave empty to use ffmpeg from PATH, or give a full path such as
+# "C:/ffmpeg/bin/ffmpeg.exe"
+ffmpeg_path = ""
+
+[paths]
+voices_dir = "voices"
+output_dir = "output"
+
+[ui]
+host = "127.0.0.1"
+port = 7860
