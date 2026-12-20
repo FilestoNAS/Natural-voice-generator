@@ -1,0 +1,176 @@
+"""Small HTML fragments for the UI. Classes are styled in theme.py; text is escaped."""
+
+from __future__ import annotations
+
+from html import escape
+
+from nvg.emotions import LineSettings
+from nvg.languages import SUPPORTED_LANGUAGES
+from nvg.ui.context import AppContext
+from nvg.voicebank import Character
+
+CATEGORY_ICONS = {"boys": "👦", "girls": "👧", "men": "👨", "women": "👩", "animation": "🦊"}
+CATEGORY_LABELS = {
+    "boys": "Boys",
+    "girls": "Girls",
+    "men": "Men",
+    "women": "Women",
+    "animation": "Animation",
+}
+LANGUAGE_FLAGS = {"nl": "🇳🇱", "fr": "🇫🇷", "en": "🇬🇧"}
+
+
+def language_label(code: str) -> str:
+    return f"{LANGUAGE_FLAGS.get(code, '')} {SUPPORTED_LANGUAGES.get(code, code)}".strip()
+
+
+def card_label(c: Character) -> str:
+    """Two-line text for a voice card (Radio labels can't hold HTML)."""
+    icon = CATEGORY_ICONS.get(c.category, "🎙️")
+    flag = LANGUAGE_FLAGS.get(c.native_language, "")
+    return f"{icon}  {c.display_name}\n{CATEGORY_LABELS.get(c.category, c.category)} · {flag}"
+
+
+def header(ctx: AppContext) -> str:
+    engine = ctx.engine
+    gpu = escape(engine.device_description())
+    engine_dot = "bad" if ctx.engine_error else ("" if engine.name == "chatterbox" else "warn")
+    ff_dot = "" if ctx.ffmpeg else "bad"
+    n = len(ctx.bank.characters)
+    voices_dot = "" if n else "warn"
+    voices = f"{n} voice" + ("s" if n != 1 else "")
+    engine_names = {
+        "chatterbox": "Chatterbox Multilingual",
+        "pocket": "Pocket TTS (CPU)",
+        "fake": "Test engine",
+    }
+    return f"""
+<div class="nvg-header">
+  <div class="nvg-brand">
+    <div class="nvg-logo">🎙️</div>
+    <div>
+      <p class="nvg-title">Natural Voice Generator</p>
+      <p class="nvg-subtitle">Character voicelines in Dutch, French and English, on your own PC</p>
+    </div>
+  </div>
+  <div class="nvg-chips">
+    <span class="nvg-chip"><span class="nvg-dot {engine_dot}"></span>
+      {escape(engine_names.get(engine.name, engine.name))}</span>
+    <span class="nvg-chip">⚡ {gpu}</span>
+    <span class="nvg-chip"><span class="nvg-dot {voices_dot}"></span>{voices}</span>
+    <span class="nvg-chip"><span class="nvg-dot {ff_dot}"></span>
+      FFmpeg {"ready" if ctx.ffmpeg else "missing"}</span>
+  </div>
+</div>"""
+
+
+def banners(ctx: AppContext) -> str:
+    """Warnings about the environment; empty string when everything is fine."""
+    out = []
+    if ctx.engine_error:
+        out.append(("bad", f"<b>The voice model could not start.</b> {escape(ctx.engine_error)}"))
+    if ctx.engine.name == "pocket":
+        out.append(
+            (
+                "warn",
+                f"<b>Running on the CPU fallback (Pocket TTS).</b> "
+                f"{escape(ctx.engine_reason)}. Emotion sliders have less effect.",
+            )
+        )
+    if ctx.engine.name == "fake":
+        out.append(
+            (
+                "info",
+                "<b>Test engine.</b> It plays tones instead of voices, for trying "
+                "out the interface.",
+            )
+        )
+    if not ctx.ffmpeg:
+        out.append(
+            (
+                "bad",
+                "<b>FFmpeg was not found.</b> Previews still work, but exporting and "
+                "batch runs need it. Install it with <code>winget install "
+                "Gyan.FFmpeg</code>, then restart the app.",
+            )
+        )
+    if not ctx.bank.characters:
+        out.append(
+            (
+                "info",
+                "<b>No voices yet.</b> Add one with <i>New voice</i> in the Voice "
+                "Studio, or put a folder in <code>voices/</code> (see "
+                "voices/README.md).",
+            )
+        )
+    for item in ctx.bank.unavailable:
+        out.append(
+            ("warn", f"<b>Voice '{escape(item.id)}' is unavailable:</b> {escape(item.reason)}")
+        )
+    return "".join(f'<div class="nvg-banner {kind}">{text}</div>' for kind, text in out)
+
+
+def character_panel(c: Character | None, line: LineSettings | None, language: str) -> str:
+    if c is None:
+        return '<div class="nvg-empty">Pick a voice on the left to get started.</div>'
+    icon = CATEGORY_ICONS.get(c.category, "🎙️")
+    tags = [f'<span class="nvg-tag">{escape(t)}</span>' for t in c.tags]
+    tags.insert(
+        0, f'<span class="nvg-tag muted">Recorded in {language_label(c.native_language)}</span>'
+    )
+    if line and line.accent_guard:
+        tags.append(
+            '<span class="nvg-tag guard" title="The clip is in another language, so cfg weight '
+            'is set to 0 to avoid carrying over its accent.">🛡️ Accent guard on</span>'
+        )
+    warnings = "".join(f"<li>{escape(w)}</li>" for w in c.warnings)
+    desc = escape(c.description) if c.description else CATEGORY_LABELS.get(c.category, "")
+    return f"""
+<div class="nvg-char">
+  <div class="nvg-avatar">{icon}</div>
+  <div><h3>{escape(c.display_name)}</h3><p>{desc}</p></div>
+</div>
+<div class="nvg-tags">{"".join(tags)}</div>
+{f'<ul class="nvg-warn-list">{warnings}</ul>' if warnings else ""}"""
+
+
+def stats(summary: dict[str, int]) -> str:
+    items = [
+        ("", summary["rows"], "rows"),
+        ("todo", summary["to_generate"], "to generate"),
+        ("ok", summary["already_done"], "already done"),
+        ("skip", summary["skipped"], "skipped"),
+        ("err", summary["errors"], "with errors"),
+    ]
+    cells = "".join(
+        f'<div class="nvg-stat {cls}"><b>{value}</b><span>{label}</span></div>'
+        for cls, value, label in items
+    )
+    return f'<div class="nvg-stats">{cells}</div>'
+
+
+def problems(lines: list[str], limit: int = 200) -> str:
+    if not lines:
+        return ""
+    shown = "".join(f"<li>{escape(line)}</li>" for line in lines[:limit])
+    more = f"<li>… and {len(lines) - limit} more</li>" if len(lines) > limit else ""
+    return f'<ul class="nvg-problems">{shown}{more}</ul>'
+
+
+def progress(done: int, total: int, label: str, sub: str = "") -> str:
+    pct = 0 if total == 0 else round(100 * done / total)
+    return f"""
+<div class="nvg-progress">
+  <div class="nvg-progress-top"><span>{escape(label)}</span><span>{pct}%</span></div>
+  <div class="nvg-bar"><div style="width:{pct}%"></div></div>
+  <div class="nvg-progress-sub">{escape(sub)}</div>
+</div>"""
+
+
+def format_eta(seconds: float) -> str:
+    if seconds < 60:
+        return f"{max(1, round(seconds))} s"
+    minutes = seconds / 60
+    if minutes < 60:
+        return f"{round(minutes)} min"
+    return f"{int(minutes // 60)} h {round(minutes % 60)} min"

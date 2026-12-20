@@ -1,6 +1,31 @@
 # Natural Voice Generator
 
-Free, local web app (Gradio) that generates realistic Dutch, French and English
-character voicelines from an Excel sheet, using cloned reference voices.
+Free, local web app that turns a spreadsheet of voicelines into realistic character
+audio in Dutch, French and English, using cloned reference voices. Everything runs on
+your own PC; nothing is sent online.
 
-See `docs/DESIGN.md` for the design and `CLAUDE.md` for working conventions.
+## Quick start (Windows)
+
+1. Install the tools once, in PowerShell:
+   `winget install Python.Python.3.11`, `winget install Git.Git`, `winget install Gyan.FFmpeg`
+2. Double-click **`install_windows.bat`** (downloads about 5 GB the first time).
+3. Double-click **`start_windows.bat`**. The app opens in your browser at
+   <http://127.0.0.1:7860>. The first start also downloads the voice model.
+
+## Using it
+
+- **Voice Studio:** pick a voice card, choose a language and emotion, type a line and
+  click *Generate voice*. Use *Fine-tune* for expressiveness, guidance, pace and
+  variation, and *Save as voice defaults* to keep settings you like. Export to WAV, MP3
+  or OGG in mono or stereo.
+- **New voice:** in the Voice Studio, open *New voice*, give it a name, category and
+  language, and upload or record 5–10 seconds of clean speech.
+- **Excel Batch:** drop an `.xlsx`, `.xlsm`, `.xls`, `.csv` or `.ods` file with columns
+  `id, character, language, text` (optional: `format, channels, emotion`). Check the
+  summary, click *Start*, then download the zip and the updated sheet. Running the same
+  file again continues where it stopped. `python create_sample_excel.py` makes a
+  sample sheet.
+
+Only clone voices you have permission to use (for children: a parent's or guardian's).
+
+More: `docs/DESIGN.md` (design) and `CLAUDE.md` (developer notes).

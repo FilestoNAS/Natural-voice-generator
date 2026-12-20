@@ -14,7 +14,7 @@ the same PR when behavior changes.
 
 - Step 1 (done): design, skeleton, sample sheet script.
 - Step 2 (done): core engine (`nvg/` minus `nvg/ui/`) with tests, `check_setup.py`.
-- Step 3: Gradio UI (`nvg/ui/`, `app.py`).
+- Step 3 (done): Gradio UI (`nvg/ui/`, `app.py`), Windows `.bat` installer/launcher.
 - Step 4: first run on the owner's Windows PC with a real GPU.
 
 ## Stack
@@ -35,7 +35,8 @@ the same PR when behavior changes.
 
 | Path | Purpose |
 |---|---|
-| `app.py` | Entry point. `python app.py [--engine auto|chatterbox|pocket|fake]` |
+| `app.py` | Entry point. `python app.py [--engine auto|chatterbox|pocket|fake] [--config F]` |
+| `install_windows.bat`, `start_windows.bat` | Owner's double-click install and start (CRLF) |
 | `config/settings.toml` | Engine, chunking, loudness, ffmpeg path, port |
 | `nvg/engines/base.py` | `TTSEngine` protocol, `GenerationRequest` |
 | `nvg/engines/factory.py` | Engine selection (`auto` → CUDA ? Chatterbox : Pocket) |
@@ -47,6 +48,9 @@ the same PR when behavior changes.
 | `nvg/audio_export.py` | FFmpeg loudnorm/resample/channels/format/tempo |
 | `nvg/sheet_io.py` | Read xlsx/xlsm/xls/csv/ods; atomic progress writes |
 | `nvg/batch.py` | Row loop with skip/resume and per-row status |
+| `nvg/ui/app.py` | Builds the Blocks app; `launch_kwargs()` (Gradio 6: theme/css/head go to `launch()`) |
+| `nvg/ui/context.py` | `AppContext`: settings, engine, voice bank, ffmpeg; `reload()` |
+| `nvg/ui/html.py` | Escaped HTML fragments (header, banners, cards, stats, progress) |
 | `nvg/ui/theme.py` | All UI styling (theme + CSS) |
 | `nvg/ui/studio_tab.py`, `nvg/ui/batch_tab.py` | The two tabs |
 | `voices/` | Voice bank; `profile.example.json` is the canonical profile |
@@ -68,6 +72,7 @@ python check_setup.py
 # Run
 python app.py                     # opens http://127.0.0.1:7860
 python app.py --engine fake       # UI work without a GPU
+python app.py --config /tmp/demo/config/settings.toml   # separate voices/output dirs
 
 # Checks (all must pass before a PR)
 ruff check .
@@ -141,3 +146,8 @@ subprocess.run(cmd, check=True, capture_output=True)
 - Do not change Gradio/transformers versions pinned by chatterbox-tts, and do not
   install chatterbox-tts without `--no-deps` (it would downgrade torch to 2.6).
 - Do not put styling in tab files; it belongs in `nvg/ui/theme.py`.
+- Do not hide a component with `gr.update(visible=False)` and expect a later
+  `visible=True` update to show it again: in Gradio 6.8 it stays hidden. Use
+  `interactive=False`, empty values, or start hidden and only ever show.
+- Do not load fonts or scripts from online CDNs in the UI (the app must work offline);
+  analytics are disabled in `app.py`.
