@@ -20,6 +20,8 @@ your own PC; nothing is sent online.
   or OGG in mono or stereo.
 - **New voice:** in the Voice Studio, open *New voice*, give it a name, category and
   language, and upload or record 5–10 seconds of clean speech.
+- **Manage voice:** select a voice and open *Manage voice* to move it to another
+  category or delete it (deleted voices are kept in `voices/_deleted/`).
 - **Excel Batch:** drop an `.xlsx`, `.xlsm`, `.xls`, `.csv` or `.ods` file with columns
   `id, character, language, text` (optional: `format, channels, emotion`). Check the
   summary, click *Start*, then download the zip and the updated sheet. Running the same

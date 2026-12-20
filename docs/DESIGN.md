@@ -242,7 +242,8 @@ form:
 Also built: a **New voice** panel (name, category, language, upload or record a
 clip; it creates the folder, converts the clip to mono WAV cut to 15 s and writes
 `profile.json`), **Save as voice defaults** (writes the sliders to `profile.json`),
-**Rescan voices**, and a preview that is already loudness-normalized so it sounds
+**Manage voice** (move a voice to another category, or delete it: deleted voices are
+moved to `voices/_deleted/` so they can be restored), **Rescan voices**, and a preview that is already loudness-normalized so it sounds
 like the export. Download buttons in the batch tab stay visible and are enabled once
 results exist.
 
