@@ -35,6 +35,17 @@ class FakeEngine:
         tone = 0.3 * np.sin(2 * np.pi * freq * t) * np.hanning(t.size)
         return tone.astype(np.float32)
 
+    supports_conversion = True
+
+    def convert(self, source_audio, reference_audio) -> np.ndarray:
+        """Voice conversion stand-in: a tone as long as the source recording."""
+        import soundfile as sf
+
+        info = sf.info(str(source_audio))
+        seconds = max(0.3, info.frames / info.samplerate)
+        t = np.arange(int(seconds * self.sample_rate)) / self.sample_rate
+        return (0.3 * np.sin(2 * np.pi * 300 * t) * np.hanning(t.size)).astype(np.float32)
+
     def clear_cache(self) -> None:
         pass
 

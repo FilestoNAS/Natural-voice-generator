@@ -155,6 +155,12 @@ class GenerationRequest:
   `.safetensors` next to the reference so later runs load instantly.
   Pocket has no exaggeration/cfg controls; those values are ignored and the UI
   greys out those sliders.
+- **Voice conversion** (optional, `supports_conversion = True`): `convert(source_audio,
+  reference_audio)` says a recording in the character's voice, keeping its words,
+  pronunciation and timing. Chatterbox does this with the S3Gen decoder of the
+  already-loaded multilingual model (speech tokens of the recording + the character's
+  `conds.gen`), so no second model is loaded; output is watermarked like TTS. Pocket
+  has no conversion: the UI disables *New take from my recording*.
 - **FakeEngine**: returns a short tone per chunk. Used by tests and by
   `python app.py --engine fake` for UI work on machines without a GPU.
 - **factory**: `engine = "auto" | "chatterbox" | "pocket" | "fake"` in
@@ -271,6 +277,16 @@ and file name (copy buttons), a player when the file exists, and *Show in folder
 (`export_folder.show_in_folder`: Explorer with the file selected; the copy in the
 export folder when there is one, else the job folder).
 
+**Fix pronunciation** (accordion under the selected line): a *Spoken as* box
+(prefilled with the line's `spoken_as` or its text) and a recorder (microphone or
+upload; the browser's microphone list picks the external mic). *New take from text*
+or *New take from my recording* makes a take in `<job>/_takes/` with
+`batch.make_take()`; Whisper (if on) compares it with the original text. Nothing
+changes until **✓ Use this take** (`batch.accept_take()`): it replaces the line's
+file (and the export-folder copy), sets status `done`, check `fixed: spoken as` or
+`fixed: own recording`, and saves `spoken_as`. **↻ Try again** makes another take
+the same way. Recordings are decoded by FFmpeg to 16 kHz mono and must be 0.3–30 s.
+
 All styling lives in `nvg/ui/theme.py` (theme object + CSS string). Gradio 6.8 takes
 `theme`, `css` and `head` in `launch()` (see `nvg/ui/app.py:launch_kwargs`). Fonts are
 system fonts and Gradio analytics are off, so the UI makes no online requests.
@@ -290,6 +306,13 @@ Columns (header names case-insensitive, order free):
 | `emotion` | no | see section 5 | `neutral` |
 | `status` | no | written by the app | empty |
 | `file` | no | written by the app: the audio file name | empty |
+| `spoken_as` | no | respelling to generate from, e.g. `paas-ei-jeren` (aliases `uitspraak`, `fonetisch`, `phonetic`, `prononciation`) | empty |
+
+When `spoken_as` is filled, the engine reads that text, while the Whisper check and
+the file name still use `text`. Fixes made in the app (below) are written to the
+progress sheet's `spoken_as` and survive reloading the same sheet; a value in the
+user's own sheet wins over the remembered one. Reloading also keeps `file`, `check`
+and `heard` from the progress sheet.
 
 The Excel Batch tab has *Format* and *Channels* choices: *From sheet* (default)
 uses these columns, WAV/MP3/OGG or Mono/Stereo override them for every row

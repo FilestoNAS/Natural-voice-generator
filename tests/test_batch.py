@@ -1,3 +1,4 @@
+import shutil
 import threading
 import zipfile
 
@@ -136,3 +137,63 @@ def test_end_to_end_with_real_ffmpeg(sheet, bank, settings, engine):
     statuses = [e.status for e in run_batch(plan, engine, settings)]
     assert statuses.count("done") == 3
     assert plan.audio_path(plan.rows[1]).suffix == ".mp3"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg on PATH")
+def test_fix_a_line_with_spoken_as_and_accept(sheet, bank, settings, engine, tmp_path):
+    from nvg.batch import accept_take, make_take
+    from nvg.verify import FakeVerifier
+
+    plan = plan_batch(sheet, bank, settings)
+    list(run_batch(plan, engine, settings, export=fake_export))
+    row = plan.rows[0]
+    engine.requests.clear()
+    heard = FakeVerifier(default="Hoi ik ben Tim")
+    take = make_take(
+        plan, row, engine, settings, spoken="Hoi! Ik ben Tiem.", verifier=heard, export=fake_export
+    )
+    assert engine.requests[0].text == "Hoi! Ik ben Tiem."
+    assert take.passed is True and take.how == "spoken as" and take.path.exists()
+    assert "_takes" in take.path.parts
+    # Nothing changes before the take is accepted.
+    assert plan.audio_path(row).read_bytes() == b"fake audio"
+    assert (
+        "spoken_as" not in read_sheet(plan.progress_path).columns
+        or not read_sheet(plan.progress_path).loc[0, "spoken_as"]
+    )
+
+    take.path.write_bytes(b"new take")
+    folder = tmp_path / "export"
+    folder.mkdir()
+    accept_take(plan, row, take, export_folder=folder)
+    assert plan.audio_path(row).read_bytes() == b"new take"
+    assert (folder / plan.audio_path(row).name).read_bytes() == b"new take"
+    progress = read_sheet(plan.progress_path)
+    assert progress.loc[0, "check"] == "fixed: spoken as"
+    assert progress.loc[0, "spoken_as"] == "Hoi! Ik ben Tiem."
+
+    # Loading the same sheet again remembers the fix; the next run uses the respelling.
+    plan2 = plan_batch(sheet, bank, settings)
+    assert plan2.rows[0].spoken == "Hoi! Ik ben Tiem."
+    assert plan2.frame.loc[0, "check"] == "fixed: spoken as"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg on PATH")
+def test_fix_a_line_with_own_recording(sheet, bank, settings, engine, tmp_path):
+    from conftest import write_wav
+
+    from nvg.batch import make_take
+
+    plan = plan_batch(sheet, bank, settings)
+    rec = write_wav(tmp_path / "me.wav", seconds=1.5, sr=16000)
+    take = make_take(plan, plan.rows[0], engine, settings, recording=rec, export=fake_export)
+    assert take.how == "own recording" and take.spoken == "" and take.passed is None
+    assert engine.requests == []  # no text-to-speech: voice conversion only
+
+
+def test_spoken_as_is_used_for_generation(tmp_path, bank, settings, engine):
+    path = tmp_path / "s.csv"
+    path.write_text("id,character,language,text,spoken_as\n1,tim,nl,paaseieren,paas-eieren\n")
+    plan = plan_batch(path, bank, settings)
+    list(run_batch(plan, engine, settings, export=fake_export))
+    assert engine.requests[0].text == "paas-eieren"

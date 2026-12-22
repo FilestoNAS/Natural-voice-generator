@@ -33,6 +33,9 @@ your own PC; nothing is sent online.
   summary, click *Start*, then download the zip and the updated sheet. Running the same
   file again continues where it stopped. Click a line in the table to copy its ID or
   file name, listen to it, or open it in Explorer with *Show in folder*.
+  Wrong pronunciation? Open *Fix pronunciation*, write the line the way it must sound
+  (e.g. `paas-ei-jeren`) or record it yourself with your mic, then *✓ Use this take*
+  or *↻ Try again*. A `spoken_as` column in the sheet does the same for a whole run.
   `python create_sample_excel.py` makes a
   sample sheet.
 

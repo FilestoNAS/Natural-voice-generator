@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import re
+import shutil
 import threading
 import time
 import zipfile
@@ -12,6 +13,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from nvg.audio_export import (
@@ -30,7 +32,13 @@ from nvg.languages import LanguageError, normalize_language
 from nvg.pacing import line_pace
 from nvg.settings import Settings
 from nvg.sheet_io import output_suffix, read_sheet, write_progress
-from nvg.synthesis import SynthesisError, synthesize_verified, verify_audio
+from nvg.synthesis import (
+    ENGINE_LOCK,
+    SynthesisError,
+    synthesize_line,
+    synthesize_verified,
+    verify_audio,
+)
 from nvg.text import clean_text
 from nvg.verify import Verifier
 from nvg.voicebank import Character, VoiceBank
@@ -63,6 +71,7 @@ class PlannedRow:
     channels: str
     emotion: str
     file_stem: str
+    spoken: str = ""  # optional 'spoken_as' respelling used for generation
     error: str | None = None
     skip: str | None = None  # e.g. "empty text"
     warnings: list[str] = field(default_factory=list)
@@ -152,11 +161,21 @@ def plan_batch(
     progress_path = job_dir / f"{safe_filename(source.stem, 60)}_progress{output_suffix(source)}"
     if progress_path.exists():
         previous = read_sheet(progress_path)
-        if len(previous) == len(frame) and list(previous["id"]) == list(frame["id"]):
-            frame["status"] = previous["status"].values
-    for column in ("file", "heard", "check"):
+        same_rows = len(previous) == len(frame) and list(previous["id"]) == list(frame["id"])
+    else:
+        same_rows = False
+    for column in ("file", "heard", "check", "spoken_as"):
         if column not in frame.columns:
             frame[column] = ""
+    if same_rows:
+        frame["status"] = previous["status"].values
+        for column in ("file", "heard", "check"):
+            if column in previous.columns:
+                frame[column] = previous[column].values
+        if "spoken_as" in previous.columns:
+            # A fix made in the app counts unless the user's own sheet has one for that row.
+            mine = frame["spoken_as"].astype(str).str.strip()
+            frame["spoken_as"] = mine.where(mine != "", previous["spoken_as"].values)
 
     rows: list[PlannedRow] = []
     seen: dict[str, int] = {}
@@ -221,6 +240,9 @@ def _plan_row(
     if count > 1:
         warnings.append(f"duplicate id '{row_id}', saved as _{count}")
     stem = stem_base if count == 1 else f"{stem_base}_{count}"
+    spoken = clean_text(str(record.get("spoken_as", "") or ""))
+    if spoken.lower() == "nan":
+        spoken = ""
 
     return PlannedRow(
         index=index,
@@ -233,6 +255,7 @@ def _plan_row(
         channels=channels,
         emotion=str(record.get("emotion", "")),
         file_stem=stem,
+        spoken=spoken,
         error=error,
         skip=skip,
         warnings=warnings,
@@ -328,12 +351,13 @@ def _process_row(
     try:
         verified = synthesize_verified(
             engine, verifier, row.character, row.language, row.text, line, settings.text,
-            settings.verify,
+            settings.verify, spoken=row.spoken,
         )  # fmt: skip
         result = verified.result
         pace = line_pace(
-            result.audio, result.sample_rate, row.text, row.language, line.pace, line.max_rate
-        )
+            result.audio, result.sample_rate, row.spoken or row.text, row.language, line.pace,
+            line.max_rate,
+        )  # fmt: skip
         export(
             result.audio,
             result.sample_rate,
@@ -351,6 +375,96 @@ def _process_row(
     plan.frame.at[row.index, "check"] = verified.check
     plan.frame.at[row.index, "heard"] = verified.verification.heard if verified.verification else ""
     return DONE
+
+
+@dataclass
+class Take:
+    """A new try for one line, made by hand to fix its pronunciation."""
+
+    path: Path  # exported audio, in the job's _takes folder
+    how: str  # "spoken as" or "own recording"
+    spoken: str  # the respelling used ("" for a recording)
+    heard: str  # what Whisper heard ("" without a verifier)
+    passed: bool | None  # Whisper verdict, None without a verifier
+
+
+def make_take(
+    plan: BatchPlan,
+    row: PlannedRow,
+    engine: TTSEngine,
+    settings: Settings,
+    spoken: str = "",
+    recording: Path | None = None,
+    verifier: Verifier | None = None,
+    export: Callable[..., Path] = export_audio,
+) -> Take:
+    """Make one new take of a line: from a respelling (`spoken`) or, with `recording`,
+    by voice conversion of the user's own recording into the character's voice.
+    Nothing in the sheet changes until accept_take()."""
+    import uuid
+
+    if row.character is None or row.language is None:
+        raise SynthesisError(row.error or "this line can't be generated")
+    ffmpeg = find_ffmpeg(settings.audio.ffmpeg_path)
+    if not ffmpeg:
+        raise FFmpegError("ffmpeg not found (install it or set ffmpeg_path in settings.toml)")
+    line = resolve_line_settings(row.character, row.language, row.emotion)
+    if recording is not None:
+        if not getattr(engine, "supports_conversion", False):
+            raise SynthesisError(f"the {engine.name} engine can't use a recording")
+        # Any format the browser or user gives (wav/webm/mp3) → 16 kHz mono wav.
+        import soundfile as sf
+
+        speech = decode_audio(Path(recording), ffmpeg, 16000)
+        seconds = speech.size / 16000
+        if seconds < 0.3:
+            raise SynthesisError("the recording is empty or too short")
+        if seconds > 30:
+            raise SynthesisError(f"the recording is {seconds:.0f} s; keep it under 30 s")
+        source = plan.job_dir / "_takes" / f"{row.file_stem}_recording.wav"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(str(source), speech, 16000)
+        with ENGINE_LOCK:
+            audio = np.asarray(
+                engine.convert(source, row.character.reference_audio), np.float32
+            ).reshape(-1)
+        engine.clear_cache()
+        rate, pace, how, spoken = engine.sample_rate, 1.0, "own recording", ""
+    else:
+        say = spoken.strip() or row.text
+        result = synthesize_line(engine, row.character, row.language, say, line, settings.text)
+        engine.clear_cache()
+        audio, rate, how = result.audio, result.sample_rate, "spoken as"
+        pace = line_pace(audio, rate, say, row.language, line.pace, line.max_rate)
+    heard, passed = "", None
+    if verifier is not None:
+        check = verify_audio(verifier, audio, rate, row.language, row.text, settings.verify)
+        heard, passed = check.heard, check.passed
+    dst = plan.job_dir / "_takes" / f"{row.file_stem}_{uuid.uuid4().hex[:6]}"
+    path = export(audio, rate, dst, ExportOptions(row.fmt, row.channels, pace), settings.audio,
+                  ffmpeg=ffmpeg)  # fmt: skip
+    return Take(Path(path), how, spoken.strip(), heard, passed)
+
+
+def accept_take(plan: BatchPlan, row: PlannedRow, take: Take, export_folder: Path | None = None):
+    """Use a take as the line's audio: replace the file, record it in the progress sheet
+    (status done, check 'fixed: …', spoken_as) and copy it to the export folder."""
+    dst = plan.audio_path(row)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".part")
+    shutil.copyfile(take.path, tmp)
+    tmp.replace(dst)
+    plan.frame.at[row.index, "status"] = DONE
+    plan.frame.at[row.index, "file"] = dst.name
+    plan.frame.at[row.index, "check"] = f"fixed: {take.how}"
+    plan.frame.at[row.index, "heard"] = take.heard
+    plan.frame.at[row.index, "spoken_as"] = take.spoken
+    write_progress(plan.frame, plan.progress_path)
+    if export_folder is not None:
+        copy_into(dst, export_folder)
+        if plan.progress_path.exists():
+            copy_into(plan.progress_path, export_folder, updated_sheet_name(plan))
+    return dst
 
 
 def updated_sheet_name(plan: BatchPlan) -> str:

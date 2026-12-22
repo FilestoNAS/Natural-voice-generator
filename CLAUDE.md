@@ -50,7 +50,7 @@ the same PR when behavior changes.
 | `nvg/pacing.py` | Speaking speed (syllables/s) and auto slow-down to the voice's `max_rate` |
 | `nvg/audio_export.py` | FFmpeg loudnorm/resample/channels/format/tempo |
 | `nvg/sheet_io.py` | Read xlsx/xlsm/xls/csv/ods; atomic progress writes |
-| `nvg/batch.py` | Row loop with skip/resume and per-row status; `copy_results()` to the export folder |
+| `nvg/batch.py` | Row loop with skip/resume and per-row status; `copy_results()` to the export folder; `make_take()`/`accept_take()` for Fix pronunciation |
 | `nvg/export_folder.py` | Export folder: validate/create, copy, native folder dialog (Tk in a child process) |
 | `nvg/ui/app.py` | Builds the Blocks app; `launch_kwargs()` (Gradio 6: theme/css/head go to `launch()`) |
 | `nvg/ui/context.py` | `AppContext`: settings, engine, voice bank, ffmpeg; `reload()` |
@@ -105,7 +105,10 @@ python create_sample_excel.py
   with `torch.cuda.empty_cache()` after each batch row.
 - Errors in one row never stop the batch; they go in that row's status.
 - Whisper check results go in the sheet's `check` (`ok`, `ok after N tries`,
-  `listen: best of N`) and `heard` columns, never in `status`.
+  `listen: best of N`, or `fixed: spoken as` / `fixed: own recording` after a hand
+  fix) and `heard` columns, never in `status`.
+- `spoken_as` (optional column) is what the engine reads; `text` is what Whisper
+  checks against and what names the file.
 - Type hints on public functions; dataclasses for settings and requests.
 - Tests use `FakeEngine` and `tmp_path`. FFmpeg tests are skipped with
   `pytest.mark.skipif` when `ffmpeg` isn't on PATH.

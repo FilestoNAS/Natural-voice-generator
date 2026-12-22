@@ -225,3 +225,19 @@ def clip_length(seconds: float | None, original: float | None = None) -> str:
             "to the first 10 s. Trim it to your best 5–10 s with ✂ in the player.</div>"
         )
     return f'<div class="nvg-clip ok">Clip length {length} ✓</div>'
+
+
+def take_result(how: str, heard: str, passed: bool | None, intended: str) -> str:
+    """Line under a new take in Fix pronunciation: how it was made and what Whisper heard."""
+    made = "from your own recording" if how == "own recording" else "from the spoken-as text"
+    if passed is None:
+        return (
+            f'<div class="nvg-verify"><b>New take {made}.</b>'
+            "<span>Listen, then press ✓ Use this take or ↻ Try again.</span></div>"
+        )
+    icon, cls = ("✓", "ok") if passed else ("⚠", "warn")
+    note = "matches the text" if passed else f"the text is “{escape(intended)}”: listen carefully"
+    return (
+        f'<div class="nvg-verify {cls}"><b>{icon} New take {made}. Whisper heard:</b> '
+        f"“{escape(heard)}”<span>{note}</span></div>"
+    )

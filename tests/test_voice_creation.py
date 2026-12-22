@@ -84,7 +84,6 @@ def test_delete_character_goes_to_trash(bank, settings):
 
 
 def test_long_clip_is_shortened_for_the_player(tmp_path):
-    from conftest import needs_ffmpeg  # noqa: F401
     from conftest import write_wav
 
     from nvg.ui import html

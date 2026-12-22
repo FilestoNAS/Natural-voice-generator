@@ -22,6 +22,8 @@ _HEADER_ALIASES = {
     "tekst": "text", "texte": "text", "line": "text", "voiceline": "text",
     "formaat": "format", "kanalen": "channels", "canaux": "channels",
     "emotie": "emotion", "émotion": "emotion", "emotie/emotion": "emotion",
+    "spoken_as": "spoken_as", "uitspraak": "spoken_as", "fonetisch": "spoken_as",
+    "phonetic": "spoken_as", "prononciation": "spoken_as", "say_as": "spoken_as",
 }  # fmt: skip
 
 

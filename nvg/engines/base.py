@@ -33,6 +33,9 @@ class TTSEngine(Protocol):
     def generate(self, request: GenerationRequest) -> np.ndarray:
         """Return mono float32 audio in [-1, 1] at self.sample_rate."""
 
+    # Optional: engines with `supports_conversion = True` also have
+    # convert(source_audio: Path, reference_audio: Path) -> np.ndarray (voice conversion).
+
     def clear_cache(self) -> None:
         """Free cached accelerator memory (no-op on CPU)."""
 
