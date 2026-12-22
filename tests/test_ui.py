@@ -82,3 +82,18 @@ def test_run_sheet_streams_progress(ctx, sheet):
     assert all(len(u) == 8 for u in updates)
     assert "Finished" in updates[-1][2]
     assert "<b>1</b><span>already done" in updates[-1][7]
+
+
+def test_clip_length_hint(tmp_path):
+    from conftest import write_wav
+
+    from nvg.ui import html
+    from nvg.voicebank import clip_seconds
+
+    assert "too short" in html.clip_length(2.0)
+    assert "✓" in html.clip_length(7.5)
+    assert "first 10 s" in html.clip_length(31.0) and "31.0 s" in html.clip_length(31.0)
+    assert html.clip_length(None) == ""
+    wav = tmp_path / "clip.wav"
+    write_wav(wav, seconds=4.0)
+    assert abs(clip_seconds(wav) - 4.0) < 0.05

@@ -107,6 +107,19 @@ def _audio_seconds(path: Path) -> float | None:
         return None
 
 
+def clip_seconds(path: Path, ffmpeg: str | None = None) -> float | None:
+    """Length of any audio file: soundfile first, FFmpeg for formats it can't read."""
+    seconds = _audio_seconds(path)
+    if seconds is None and ffmpeg:
+        try:
+            from nvg.audio_export import decode_audio
+
+            seconds = decode_audio(Path(path), ffmpeg).size / 16000
+        except Exception:  # noqa: BLE001 - unreadable: the caller shows "unknown"
+            return None
+    return seconds
+
+
 def load_character(folder: Path, category: str) -> Character:
     """Load one character folder; raises ValueError with a readable reason."""
     char_id = folder.name.lower()

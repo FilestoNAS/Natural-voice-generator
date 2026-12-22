@@ -7,7 +7,7 @@ from html import escape
 from nvg.emotions import LineSettings
 from nvg.languages import SUPPORTED_LANGUAGES
 from nvg.ui.context import AppContext
-from nvg.voicebank import Character
+from nvg.voicebank import MIN_REFERENCE_SECONDS, Character
 
 CATEGORY_ICONS = {"boys": "👦", "girls": "👧", "men": "👨", "women": "👩", "animation": "🦊"}
 CATEGORY_LABELS = {
@@ -198,3 +198,21 @@ def verification(check: str, heard: str, intended: str) -> str:
         f'<div class="nvg-verify {cls}"><b>{icon} Whisper heard:</b> “{escape(heard)}”'
         f"<span>{escape(note)}</span></div>"
     )
+
+
+def clip_length(seconds: float | None) -> str:
+    """Hint under the New voice clip: its full length and whether it fits."""
+    if seconds is None:
+        return ""
+    length = f"<b>{seconds:.1f} s</b>"
+    if seconds < MIN_REFERENCE_SECONDS:
+        return (
+            f'<div class="nvg-clip warn">Clip length {length}: too short, use at least '
+            f"{MIN_REFERENCE_SECONDS:.0f} s (5–10 s works best).</div>"
+        )
+    if seconds > 10:
+        return (
+            f'<div class="nvg-clip warn">Clip length {length}: the voice model only listens '
+            "to the first 10 s. Trim it to your best 5–10 s with ✂ in the player.</div>"
+        )
+    return f'<div class="nvg-clip ok">Clip length {length} ✓</div>'

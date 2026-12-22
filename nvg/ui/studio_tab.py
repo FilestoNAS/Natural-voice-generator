@@ -26,6 +26,7 @@ from nvg.voicebank import (
     CATEGORIES,
     RANGES,
     VoiceBank,
+    clip_seconds,
     create_character,
     delete_character,
     move_character,
@@ -135,6 +136,7 @@ def build_studio_tab(
                 new_audio = gr.Audio(
                     sources=["upload", "microphone"], type="filepath", label="Reference clip"
                 )
+                clip_info = gr.HTML("")
                 new_desc = gr.Textbox(label="Description (optional)", placeholder="Bright, bouncy")
                 create_btn = gr.Button("Create voice", variant="primary")
 
@@ -536,6 +538,13 @@ def build_studio_tab(
         concurrency_id="engine",
     )
     export_btn.click(export, [take, fmt, channels, folder.textbox], export_file)
+    new_audio.change(
+        lambda path: html.clip_length(clip_seconds(Path(path), ctx.ffmpeg)) if path else "",
+        new_audio,
+        clip_info,
+        show_progress="hidden",
+        concurrency_limit=None,
+    )
     create_btn.click(
         create,
         [new_name, new_category, new_language, new_audio, new_desc, category, search],
