@@ -260,6 +260,11 @@ moved to `voices/_deleted/` so they can be restored), **Rescan voices**, and a p
 like the export. Download buttons in the batch tab stay visible and are enabled once
 results exist.
 
+**Voice ID** box under the character panel: read-only, with a copy button, so the
+exact id can be pasted into the sheet's `character` column. In the batch table a
+clicked cell can be copied with Ctrl+C (Gradio Dataframe), and its copy button
+copies the whole table.
+
 All styling lives in `nvg/ui/theme.py` (theme object + CSS string). Gradio 6.8 takes
 `theme`, `css` and `head` in `launch()` (see `nvg/ui/app.py:launch_kwargs`). Fonts are
 system fonts and Gradio analytics are off, so the UI makes no online requests.

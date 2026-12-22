@@ -141,6 +141,14 @@ def build_studio_tab(
         # ---------------- right: studio panel ----------------
         with gr.Column(scale=2, min_width=380):
             panel = gr.HTML(html.character_panel(None, None, "en"), padding=True, container=True)
+            voice_id = gr.Textbox(
+                label="Voice ID: use this in the character column of your Excel sheet",
+                placeholder="Pick a voice",
+                interactive=False,
+                max_lines=1,
+                buttons=["copy"],
+                elem_id="voice-id",
+            )
             reference_audio = gr.Audio(
                 label="Original clip", interactive=False, visible=False, buttons=[]
             )
@@ -476,6 +484,13 @@ def build_studio_tab(
     category.change(refresh_grid, [category, search, voice_grid], [voice_grid, no_voices])
     search.change(refresh_grid, [category, search, voice_grid], [voice_grid, no_voices])
     rescan.click(do_rescan, [category, search, voice_grid], [voice_grid, no_voices, *refresh_shell])
+    voice_grid.change(
+        lambda cid: cid if cid in ctx.bank.characters else "",
+        voice_grid,
+        voice_id,
+        show_progress="hidden",
+        concurrency_limit=None,
+    )
     voice_grid.change(
         select, [voice_grid, language, emotion], [panel, reference_audio, *sliders]
     ).then(remember, [voice_grid, language], last_choice).then(
