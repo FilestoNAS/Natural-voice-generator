@@ -35,6 +35,7 @@ class LineSettings:
     pace: float
     temperature: float
     emotion: str
+    max_rate: float = 4.5  # syllables per second (see nvg/pacing.py)
     accent_guard: bool = False
     warnings: list[str] = field(default_factory=list)
 
@@ -65,6 +66,8 @@ def resolve_line_settings(
         "cfg_weight": character.cfg_weight + d_cfg,
         "pace": character.pace * pace_mult,
         "temperature": character.temperature,
+        # Emotions that speak faster (excited) may also go faster than the limit.
+        "max_rate": character.max_rate * (1.0 if character.max_rate >= 10.0 else pace_mult),
     }
     for key, value in (overrides or {}).items():
         if key in values and value is not None:

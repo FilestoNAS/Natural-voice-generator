@@ -91,6 +91,19 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                 "where it stopped."
             )
             with gr.Row():
+                out_fmt = gr.Radio(
+                    [("From sheet", SHEET), ("WAV", "wav"), ("MP3", "mp3"), ("OGG", "ogg")],
+                    value=SHEET,
+                    label="Format",
+                    elem_classes="nvg-pills",
+                )
+                out_ch = gr.Radio(
+                    [("From sheet", SHEET), ("Mono", "mono"), ("Stereo", "stereo")],
+                    value=SHEET,
+                    label="Channels",
+                    elem_classes="nvg-pills",
+                )
+            with gr.Row():
                 start_btn = gr.Button("▶ Start", variant="primary", size="lg", interactive=False)
                 stop_btn = gr.Button("■ Stop", variant="stop", size="lg", interactive=False)
             use_check = gr.Checkbox(
@@ -128,46 +141,54 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                 column_widths=["4%", "8%", "10%", "6%", "28%", "5%", "6%", "7%", "10%", "16%"],
             )
 
-    def load(path: str | None):
-        return load_sheet(ctx, path)
+    def load(path: str | None, fmt: str, ch: str):
+        return load_sheet(ctx, path, fmt, ch)
 
-    def start(path: str | None, check_on: bool, folder_text: str):
-        yield from run_sheet(ctx, path, check_on=check_on, folder_text=folder_text)
+    def start(path: str | None, check_on: bool, folder_text: str, fmt: str, ch: str):
+        yield from run_sheet(ctx, path, check_on=check_on, folder_text=folder_text, fmt=fmt, ch=ch)
 
-    def fix(path: str | None, folder_text: str):
-        yield from run_sheet(ctx, path, check_on=True, recheck=True, folder_text=folder_text)
+    def fix(path: str | None, folder_text: str, fmt: str, ch: str):
+        yield from run_sheet(
+            ctx, path, check_on=True, recheck=True, folder_text=folder_text, fmt=fmt, ch=ch
+        )
 
-    upload.change(
-        load,
-        upload,
-        [
-            source,
-            summary,
-            problems,
-            table,
-            start_btn,
-            zip_btn,
-            sheet_btn,
-            job_info,
-            progress,
-            fix_btn,
-        ],
-    )
+    load_outputs = [
+        source,
+        summary,
+        problems,
+        table,
+        start_btn,
+        zip_btn,
+        sheet_btn,
+        job_info,
+        progress,
+        fix_btn,
+    ]
+    choice = [out_fmt, out_ch]
+    upload.change(load, [upload, *choice], load_outputs)
+    # A different format means different files: re-plan so the table shows what's done.
+    for radio in choice:
+        radio.change(load, [source, *choice], load_outputs, show_progress="hidden")
     run_outputs = [start_btn, stop_btn, progress, table, zip_btn, sheet_btn, upload, summary]
+    after = (lambda path, fmt, ch: show_downloads(ctx, path, fmt, ch), [source, *choice])
     start_btn.click(
         start,
-        [source, use_check, folder.textbox],
+        [source, use_check, folder.textbox, *choice],
         run_outputs,
         concurrency_limit=1,
         concurrency_id="engine",
-    ).then(lambda path: show_downloads(ctx, path), source, [zip_btn, sheet_btn])
+    ).then(*after, [zip_btn, sheet_btn])
     fix_btn.click(
-        fix, [source, folder.textbox], run_outputs, concurrency_limit=1, concurrency_id="engine"
-    ).then(lambda path: show_downloads(ctx, path), source, [zip_btn, sheet_btn])
+        fix,
+        [source, folder.textbox, *choice],
+        run_outputs,
+        concurrency_limit=1,
+        concurrency_id="engine",
+    ).then(*after, [zip_btn, sheet_btn])
     stop_btn.click(stop_run, None, None, queue=False)
     copy_btn.click(
-        lambda path, text: copy_to_folder(ctx, path, text),
-        [source, folder.textbox],
+        lambda path, text, fmt, ch: copy_to_folder(ctx, path, text, fmt, ch),
+        [source, folder.textbox, *choice],
         None,
         concurrency_limit=None,
     )
@@ -189,7 +210,21 @@ def _downloads(plan: BatchPlan) -> tuple[dict, dict]:
     )
 
 
-def load_sheet(ctx: AppContext, path: str | None) -> list:
+SHEET = "sheet"  # format/channels radios: use the sheet's own columns
+
+
+def _plan(ctx: AppContext, path: str, fmt: str = SHEET, ch: str = SHEET) -> BatchPlan:
+    return plan_batch(
+        Path(path),
+        ctx.bank,
+        ctx.settings,
+        ctx.engine.supported_languages,
+        fmt=None if fmt in (None, SHEET) else fmt,
+        channels=None if ch in (None, SHEET) else ch,
+    )
+
+
+def load_sheet(ctx: AppContext, path: str | None, fmt: str = SHEET, ch: str = SHEET) -> list:
     """Upload handler: validate the sheet and show the summary, problems and table.
 
     Outputs: source, summary, problems, table, start, zip, sheet, job info, progress, fix.
@@ -200,7 +235,7 @@ def load_sheet(ctx: AppContext, path: str | None) -> list:
                 hidden, "", gr.update(interactive=False)]  # fmt: skip
     ctx.reload()
     try:
-        plan = plan_batch(Path(path), ctx.bank, ctx.settings, ctx.engine.supported_languages)
+        plan = _plan(ctx, path, fmt, ch)
     except SheetError as exc:
         raise gr.Error(str(exc)) from exc
     s = plan.summary()
@@ -237,14 +272,20 @@ def _copy_message(plan: BatchPlan, folder: Path) -> str:
     return f"files saved in {folder}"
 
 
-def copy_to_folder(ctx: AppContext, path: str | None, folder_text: str | None) -> None:
+def copy_to_folder(
+    ctx: AppContext,
+    path: str | None,
+    folder_text: str | None,
+    fmt: str = SHEET,
+    ch: str = SHEET,
+) -> None:
     """Copy button: put the finished audio and updated sheet in the export folder."""
     if not path:
         raise gr.Error("Drop a spreadsheet first.")
     folder = _export_folder(folder_text)
     if folder is None:
         raise gr.Error("Choose an export folder first (type a path or click Browse…).")
-    plan = plan_batch(Path(path), ctx.bank, ctx.settings, ctx.engine.supported_languages)
+    plan = _plan(ctx, path, fmt, ch)
     if not plan.summary()["already_done"]:
         raise gr.Error("No finished lines yet. Click Start first.")
     gr.Info(_copy_message(plan, folder).capitalize())
@@ -256,6 +297,8 @@ def run_sheet(
     check_on: bool = True,
     recheck: bool = False,
     folder_text: str | None = None,
+    fmt: str = SHEET,
+    ch: str = SHEET,
 ) -> Iterator[list]:
     """Start handler: run the batch, yielding full UI state after every row.
 
@@ -266,7 +309,7 @@ def run_sheet(
         raise gr.Error("Drop a spreadsheet first.")
     folder = _export_folder(folder_text)
     ctx.reload()
-    plan = plan_batch(Path(path), ctx.bank, ctx.settings, ctx.engine.supported_languages)
+    plan = _plan(ctx, path, fmt, ch)
     stop = _STOP_EVENTS[str(plan.job_dir)] = threading.Event()
     total = len(plan.rows)
     live: dict[int, str] = {}
@@ -323,11 +366,13 @@ def run_sheet(
            gr.update(interactive=True), html.stats(s)]  # fmt: skip
 
 
-def show_downloads(ctx: AppContext, path: str | None) -> tuple[dict, dict]:
+def show_downloads(
+    ctx: AppContext, path: str | None, fmt: str = SHEET, ch: str = SHEET
+) -> tuple[dict, dict]:
     """Build the zip and reveal the download buttons (runs after the batch generator)."""
     if not path:
         return _NO_DOWNLOADS
-    plan = plan_batch(Path(path), ctx.bank, ctx.settings, ctx.engine.supported_languages)
+    plan = _plan(ctx, path, fmt, ch)
     return _downloads(plan) if plan.summary()["already_done"] else _NO_DOWNLOADS
 
 

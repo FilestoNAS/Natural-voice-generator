@@ -98,6 +98,7 @@ The character id is the folder name (lowercase, `a-z0-9_`). The Excel
   "cfg_weight": 0.3,
   "pace": 1.0,
   "temperature": 0.8,
+  "max_rate": 4.5,
   "description": "Bright, bouncy cartoon fox",
   "tags": ["cute", "high-pitched"]
 }
@@ -113,6 +114,7 @@ The character id is the folder name (lowercase, `a-z0-9_`). The Excel
 | `cfg_weight` | no | 0.0–1.0, default 0.5 | Lower = slower, more deliberate; 0 removes accent transfer. |
 | `pace` | no | 0.7–1.3, default 1.0 | Applied after generation with FFmpeg `atempo` (keeps pitch). |
 | `temperature` | no | 0.05–2.0, default 0.8 | Sampling variety. |
+| `max_rate` | no | 3.0–10.0, default 4.5 | Max speaking speed in syllables per second; faster lines are slowed down (section 6). 10 = no limit. |
 
 A profile that fails validation does not crash the app: the character is
 listed as unavailable with the reason, shown in the UI.
@@ -196,6 +198,17 @@ to tune by ear in step 4.
   sentence longer than that is split at commas, then at words.
 - Join chunks with 120 ms of silence, then export once (loudness is measured
   on the whole line, not per chunk).
+- Speaking speed (`nvg/pacing.py`): Chatterbox tends to rush longer lines. After
+  generation the line's speed is measured as syllables per second of speech
+  (vowel groups per word, silent endings dropped for fr/en; speech time = first to
+  last sound minus pauses over 0.25 s). Lines under 4 syllables or 0.6 s aren't
+  judged. If speed × pace is above the voice's `max_rate`, the export pace is
+  lowered to land on it, never below 0.8 × pace or 0.7. FFmpeg `atempo` does the
+  slowing, so pitch is unchanged. Emotion presets scale `max_rate` by their pace
+  multiplier (excited may go a little faster). Fine-tune has a *Max speaking
+  speed* slider; *Save as voice defaults* stores it for the batch. The default 4.5
+  comes from the LOLO NL lines (2026-12-22): single words measured 1.8–4.5
+  syllables/s, and the lines the owner found too fast 5.1–5.8.
 
 ## 7. GPU memory strategy
 
@@ -225,7 +238,7 @@ form:
 - **Voice Studio:** a grid of character cards (name, category icon, language
   flag, tags) with filter chips for Boys / Girls / Men / Women / Animation and
   a search box. Selecting a card opens a side panel with language picker,
-  emotion picker, sliders (exaggeration, cfg weight, pace, temperature) with a
+  emotion picker, sliders (exaggeration, cfg weight, pace, temperature, max speaking speed) with a
   "reset to profile" button, a text box with a character counter, a big
   Generate button, a waveform player, and quick export buttons
   (WAV/MP3/OGG, mono/stereo). The original reference clip can be played next
@@ -266,6 +279,11 @@ Columns (header names case-insensitive, order free):
 | `emotion` | no | see section 5 | `neutral` |
 | `status` | no | written by the app | empty |
 | `file` | no | written by the app: the audio file name | empty |
+
+The Excel Batch tab has *Format* and *Channels* choices: *From sheet* (default)
+uses these columns, WAV/MP3/OGG or Mono/Stereo override them for every row
+(`plan_batch(fmt=, channels=)`). Changing the choice re-plans the table; rows
+whose file doesn't exist in the new format are generated again.
 
 Supported files: `.xlsx`, `.xlsm` (openpyxl), `.xls` (xlrd), `.csv`
 (auto-detects `,` or `;` and UTF-8 or Windows-1252), `.ods` (odfpy). The first
