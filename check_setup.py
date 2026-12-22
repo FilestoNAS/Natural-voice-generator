@@ -64,6 +64,15 @@ def main() -> int:
         report("FAIL", "FFmpeg", "not found; run: winget install Gyan.FFmpeg (then a new terminal)")
     if not shutil.which("git"):
         report("WARN", "Git", "not found; needed to install resemble-perth")
+    from nvg import mic
+
+    inputs = mic.list_inputs()
+    if inputs:
+        report("OK", "Microphones", ", ".join(d.label for d in inputs))
+    elif not mic.available():
+        report("WARN", "Microphones", "sounddevice missing: pip install sounddevice==0.5.2")
+    else:
+        report("WARN", "Microphones", "no audio input found (recording in the app won't work)")
 
     bank = load_voice_bank(settings.voices_dir)
     if bank.characters:

@@ -145,6 +145,7 @@ footer { display: none !important; }
 
 /* ---------- generate button ---------- */
 #generate-btn { min-height: 54px; font-size: 1.05rem; font-weight: 700; }
+.nvg-rec { color: #dc2626; font-weight: 600; padding: 4px 2px; }
 .nvg-queue { border: 1px solid var(--color-accent); border-radius: 10px;
   padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
 .nvg-queue.done { border-color: #16a34a; }

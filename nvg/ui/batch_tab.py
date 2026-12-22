@@ -10,6 +10,7 @@ from pathlib import Path
 import gradio as gr
 import pandas as pd
 
+from nvg import mic
 from nvg.audio_export import FFmpegError
 from nvg.batch import (
     BatchPlan,
@@ -181,15 +182,36 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                 queue_info = gr.HTML("")
                 gr.Markdown(
                     "Wrong word? **Say the line yourself**: the app keeps your pronunciation "
-                    "and timing and turns it into the character's voice (pick your external "
-                    "mic in the recorder's microphone list). Or write it **the way it should "
-                    "sound**, for example *paas-ei-jeren*."
+                    "and timing and turns it into the character's voice. Use the browser "
+                    "recorder, or pick a microphone of this PC below (no browser permission "
+                    "needed). Or write it **the way it should sound**, e.g. *paas-ei-jeren*."
                 )
                 fix_mic = gr.Audio(
                     label="Say it yourself (record or upload)",
                     sources=["microphone", "upload"],
                     type="filepath",
                 )
+                allow_mic = gr.Button(
+                    "🎤 Browser says “No microphone found”? Allow microphone access (reloads)",
+                    size="sm",
+                )
+                devices = mic.list_inputs()
+                with gr.Row(equal_height=True):
+                    pc_mic = gr.Dropdown(
+                        choices=[(d.label, d.index) for d in devices],
+                        value=devices[0].index if devices else None,
+                        label="Or record with a microphone on this PC"
+                        if devices
+                        else "No microphone found on this PC",
+                        interactive=bool(devices),
+                        scale=4,
+                    )
+                    pc_refresh = gr.Button("🔄 Find mics", scale=1, min_width=110)
+                    pc_rec = gr.Button("⏺ Record", interactive=bool(devices), scale=1)
+                    pc_stop = gr.Button(
+                        "⏹ Stop + make take", interactive=False, variant="stop", scale=1
+                    )
+                pc_status = gr.HTML("")
                 fix_spoken = gr.Textbox(
                     label="Or write how it must sound (Spoken as)",
                     placeholder="Select a line first, then change the words that sound wrong",
@@ -293,6 +315,31 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
         again, [source, *choice, sel_row, fix_spoken, fix_mic, take_state], take_outputs,
         **engine_job,
     )  # fmt: skip
+    # The browser recorder only lists microphones after the site may use them.
+    allow_mic.click(None, None, None, js=ALLOW_MIC_JS)
+
+    # Record straight from a PC input (no browser permission needed).
+    pc_rec.click(
+        lambda device: start_pc_recording(device),
+        pc_mic,
+        [pc_rec, pc_stop, pc_status],
+        concurrency_limit=None,
+    )
+    pc_ok = gr.State(False)
+
+    def take_if_recorded(ok, path, fmt, ch, row, recording):
+        if not ok:
+            return [gr.update()] * len(take_outputs)
+        return take_from_mic(path, fmt, ch, row, recording)
+
+    pc_stop.click(
+        lambda: stop_pc_recording(ctx),
+        None,
+        [fix_mic, pc_rec, pc_stop, pc_status, pc_ok],
+        concurrency_limit=None,
+    ).then(take_if_recorded, [pc_ok, source, *choice, sel_row, fix_mic], take_outputs, **engine_job)
+    pc_refresh.click(find_pc_mics, None, [pc_mic, pc_rec], concurrency_limit=None)
+
     # A recording that just stopped goes straight into a new take (voice conversion).
     fix_mic.stop_recording(
         take_from_mic, [source, *choice, sel_row, fix_mic], take_outputs, **engine_job
@@ -740,3 +787,70 @@ def queue_row(queue: dict | None):
     if not queue or queue["pos"] >= len(queue["rows"]):
         return None
     return queue["rows"][queue["pos"]]
+
+
+_RECORDER = mic.Recorder()
+
+# Ask the browser for microphone access once, release it, and reload so Gradio's
+# recorder lists the microphones (it hides devices until the site has permission).
+ALLOW_MIC_JS = """
+async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop());
+    location.reload();
+  } catch (e) {
+    alert("The browser blocked the microphone. Click the icon left of the address, " +
+          "set Microphone to Allow, and reload (F5). Or use a microphone of this PC below.");
+  }
+}
+"""
+
+
+def find_pc_mics() -> list:
+    """🔄: list the PC's audio inputs again (e.g. after plugging in a mic)."""
+    devices = mic.list_inputs()
+    if not devices:
+        hint = "" if mic.available() else " (the 'sounddevice' package is missing)"
+        gr.Warning("No microphone found on this PC" + hint + ".")
+    else:
+        gr.Info(f"Found {len(devices)} microphone(s).")
+    return [
+        gr.update(
+            choices=[(d.label, d.index) for d in devices],
+            value=devices[0].index if devices else None,
+            label="Or record with a microphone on this PC"
+            if devices
+            else "No microphone found on this PC",
+            interactive=bool(devices),
+        ),
+        gr.update(interactive=bool(devices)),
+    ]
+
+
+def start_pc_recording(device_index) -> list:
+    device = next((d for d in mic.list_inputs() if d.index == device_index), None)
+    if device is None:
+        raise gr.Error("Pick a microphone first (🔄 Find mics if yours is missing).")
+    try:
+        _RECORDER.start(device)
+    except Exception as exc:  # noqa: BLE001 - PortAudio/driver errors
+        raise gr.Error(f"Could not open “{device.name}”: {exc}") from exc
+    return [
+        gr.update(interactive=False),
+        gr.update(interactive=True),
+        html.recording(device.name),
+    ]
+
+
+def stop_pc_recording(ctx: AppContext) -> list:
+    import uuid
+
+    dst = ctx.settings.output_dir / "_recordings" / f"pc_{uuid.uuid4().hex[:8]}.wav"
+    buttons = [gr.update(interactive=True), gr.update(interactive=False)]
+    try:
+        path = _RECORDER.stop(dst)
+    except Exception as exc:  # noqa: BLE001 - PortAudio/driver errors
+        gr.Warning(f"Recording failed: {exc}")
+        return [gr.update(), *buttons, "", False]
+    return [str(path), *buttons, "", True]

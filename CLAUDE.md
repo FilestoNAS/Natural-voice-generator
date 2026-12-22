@@ -51,6 +51,7 @@ the same PR when behavior changes.
 | `nvg/audio_export.py` | FFmpeg loudnorm/resample/channels/format/tempo |
 | `nvg/sheet_io.py` | Read xlsx/xlsm/xls/csv/ods; atomic progress writes |
 | `nvg/batch.py` | Row loop with skip/resume and per-row status; `copy_results()` to the export folder; `make_take()`/`accept_take()` for Fix pronunciation |
+| `nvg/mic.py` | Record from the PC's own microphones (sounddevice): `list_inputs()`, `Recorder` |
 | `nvg/export_folder.py` | Export folder: validate/create, copy, native folder dialog (Tk in a child process) |
 | `nvg/ui/app.py` | Builds the Blocks app; `launch_kwargs()` (Gradio 6: theme/css/head go to `launch()`) |
 | `nvg/ui/context.py` | `AppContext`: settings, engine, voice bank, ffmpeg; `reload()` |

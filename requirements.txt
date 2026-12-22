@@ -51,3 +51,5 @@ odfpy>=1.4.1                 # .ods
 
 # Audio helpers
 soundfile>=0.12
+# Record from the PC's own microphones (Windows wheel includes PortAudio)
+sounddevice==0.5.2
