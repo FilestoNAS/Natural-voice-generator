@@ -255,15 +255,15 @@ form:
 Also built: a **New voice** panel (name, category, language, upload or record a
 clip; it creates the folder, converts the clip to mono WAV cut to 15 s and writes
 `profile.json`), **Save as voice defaults** (writes the sliders to `profile.json`),
-**Voice ID** box under the character panel: read-only, with a copy button, so the
-exact id can be pasted into the sheet's `character` column. In the batch table a
-clicked cell can be copied with Ctrl+C (Gradio Dataframe), and its copy button
-copies the whole table.
-
 **Manage voice** (move a voice to another category, or delete it: deleted voices are
 moved to `voices/_deleted/` so they can be restored), **Rescan voices**, and a preview that is already loudness-normalized so it sounds
 like the export. Download buttons in the batch tab stay visible and are enabled once
 results exist.
+
+**Voice ID** box under the character panel: read-only, with a copy button, so the
+exact id can be pasted into the sheet's `character` column. In the batch table a
+clicked cell can be copied with Ctrl+C (Gradio Dataframe), and its copy button
+copies the whole table.
 
 All styling lives in `nvg/ui/theme.py` (theme object + CSS string). Gradio 6.8 takes
 `theme`, `css` and `head` in `launch()` (see `nvg/ui/app.py:launch_kwargs`). Fonts are
