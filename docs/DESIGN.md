@@ -263,7 +263,10 @@ results exist.
 **Voice ID** box under the character panel: read-only, with a copy button, so the
 exact id can be pasted into the sheet's `character` column. In the batch table a
 clicked cell can be copied with Ctrl+C (Gradio Dataframe), and its copy button
-copies the whole table.
+copies the whole table. Clicking a line fills a box under the table: the line's ID
+and file name (copy buttons), a player when the file exists, and *Show in folder*
+(`export_folder.show_in_folder`: Explorer with the file selected; the copy in the
+export folder when there is one, else the job folder).
 
 All styling lives in `nvg/ui/theme.py` (theme object + CSS string). Gradio 6.8 takes
 `theme`, `css` and `head` in `launch()` (see `nvg/ui/app.py:launch_kwargs`). Fonts are

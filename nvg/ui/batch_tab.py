@@ -12,7 +12,7 @@ import pandas as pd
 
 from nvg.audio_export import FFmpegError
 from nvg.batch import BatchPlan, build_zip, copy_results, plan_batch, run_batch
-from nvg.export_folder import ExportFolderError, resolve_export_folder
+from nvg.export_folder import ExportFolderError, resolve_export_folder, show_in_folder
 from nvg.sheet_io import SUPPORTED_EXTENSIONS, SheetError
 from nvg.ui import html
 from nvg.ui.context import AppContext
@@ -140,6 +140,27 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                 max_height=520,
                 column_widths=["4%", "8%", "10%", "6%", "28%", "5%", "6%", "7%", "10%", "16%"],
             )
+            with gr.Group(elem_id="batch-selected"):
+                with gr.Row(equal_height=True):
+                    sel_id = gr.Textbox(
+                        label="ID: click a line in the table",
+                        interactive=False,
+                        max_lines=1,
+                        buttons=["copy"],
+                        scale=2,
+                    )
+                    sel_file = gr.Textbox(
+                        label="File name",
+                        interactive=False,
+                        max_lines=1,
+                        buttons=["copy"],
+                        scale=3,
+                    )
+                    show_btn = gr.Button(
+                        "📂 Show in folder", interactive=False, scale=1, min_width=150
+                    )
+                sel_audio = gr.Audio(label="Listen", interactive=False, buttons=[])
+                sel_path = gr.State("")
 
     def load(path: str | None, fmt: str, ch: str):
         return load_sheet(ctx, path, fmt, ch)
@@ -186,6 +207,18 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
         concurrency_id="engine",
     ).then(*after, [zip_btn, sheet_btn])
     stop_btn.click(stop_run, None, None, queue=False)
+
+    def on_select(path, text, fmt, ch, evt: gr.SelectData):  # Gradio fills evt by type
+        return select_row(ctx, path, text, fmt, ch, evt)
+
+    table.select(
+        on_select,
+        [source, folder.textbox, *choice],
+        [sel_id, sel_file, sel_audio, show_btn, sel_path],
+        show_progress="hidden",
+        concurrency_limit=None,
+    )
+    show_btn.click(open_in_folder, sel_path, None, concurrency_limit=None)
     copy_btn.click(
         lambda path, text, fmt, ch: copy_to_folder(ctx, path, text, fmt, ch),
         [source, folder.textbox, *choice],
@@ -374,6 +407,52 @@ def show_downloads(
         return _NO_DOWNLOADS
     plan = _plan(ctx, path, fmt, ch)
     return _downloads(plan) if plan.summary()["already_done"] else _NO_DOWNLOADS
+
+
+def select_row(
+    ctx: AppContext,
+    path: str | None,
+    folder_text: str | None,
+    fmt: str,
+    ch: str,
+    evt: gr.SelectData,
+) -> list:
+    """Table click: show the line's ID, file name and audio, and where to find it."""
+    empty = ["", "", None, gr.update(interactive=False), ""]
+    if not path or evt is None or not evt.row_value:
+        return empty
+    plan = _plan(ctx, path, fmt, ch)
+    shown_row = evt.row_value[0]  # the "row" column survives sorting the table
+    row = next((r for r in plan.rows if str(r.row) == str(shown_row)), None)
+    if row is None:
+        return empty
+    audio = plan.audio_path(row)
+    found = audio if audio.exists() else None
+    try:
+        folder = resolve_export_folder(folder_text)
+    except ExportFolderError:
+        folder = None
+    # Prefer the copy in the export folder: that's the folder the user looks in.
+    in_folder = folder / audio.name if folder is not None else None
+    where = in_folder if in_folder is not None and in_folder.exists() else audio
+    return [
+        row.id,
+        audio.name,
+        str(found) if found else None,
+        gr.update(interactive=True),
+        str(where),
+    ]
+
+
+def open_in_folder(path: str) -> None:
+    if not path:
+        raise gr.Error("Click a line in the table first.")
+    try:
+        show_in_folder(Path(path))
+    except ExportFolderError as exc:
+        raise gr.Error(str(exc)) from exc
+    if not Path(path).exists():
+        gr.Info("This line has no audio file yet; opened its folder.")
 
 
 def stop_run() -> None:

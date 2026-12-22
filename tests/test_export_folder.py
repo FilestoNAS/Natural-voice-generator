@@ -65,3 +65,21 @@ def test_pick_folder(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: _Result(returncode=1))
     with pytest.raises(ExportFolderError, match="Type or paste"):
         pick_folder("")
+
+
+def test_show_in_folder_selects_file_on_windows(monkeypatch, tmp_path):
+    import sys
+
+    from nvg.export_folder import show_in_folder
+
+    calls = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
+    audio = tmp_path / "fr-FR_6392_lolo_fr.ogg"
+    audio.write_bytes(b"x")
+    show_in_folder(audio)
+    assert calls[-1] == ["explorer", f"/select,{audio}"]
+    show_in_folder(tmp_path / "not_made_yet.ogg")  # no file yet: open its folder
+    assert calls[-1] == ["explorer", str(tmp_path)]
+    with pytest.raises(ExportFolderError):
+        show_in_folder(tmp_path / "missing" / "x.ogg")

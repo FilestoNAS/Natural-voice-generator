@@ -31,7 +31,9 @@ your own PC; nothing is sent online.
 - **Excel Batch:** pick *Format* and *Channels* (or keep *From sheet*), drop an `.xlsx`, `.xlsm`, `.xls`, `.csv` or `.ods` file with columns
   `id, character, language, text` (optional: `format, channels, emotion`). Check the
   summary, click *Start*, then download the zip and the updated sheet. Running the same
-  file again continues where it stopped. `python create_sample_excel.py` makes a
+  file again continues where it stopped. Click a line in the table to copy its ID or
+  file name, listen to it, or open it in Explorer with *Show in folder*.
+  `python create_sample_excel.py` makes a
   sample sheet.
 
 - **Pronunciation check:** every line is checked with Whisper speech recognition and

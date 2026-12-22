@@ -93,3 +93,26 @@ def pick_folder(initial: str | None = None, timeout: float = 600) -> str | None:
         )
     chosen = result.stdout.strip()
     return str(Path(chosen)) if chosen else None
+
+
+def show_in_folder(path: Path) -> None:
+    """Open the system file browser with `path` selected (or its folder).
+
+    The app runs on the user's own PC, so the window opens on their screen.
+    """
+    path = Path(path)
+    target = path if path.exists() else path.parent
+    if not target.exists():
+        raise ExportFolderError(f"'{target}' doesn't exist (yet).")
+    try:
+        if sys.platform == "win32":
+            if path.exists():
+                subprocess.Popen(["explorer", f"/select,{path}"])
+            else:
+                subprocess.Popen(["explorer", str(target)])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", str(path)] if path.exists() else ["open", str(target)])
+        else:
+            subprocess.Popen(["xdg-open", str(target if target.is_dir() else target.parent)])
+    except OSError as exc:
+        raise ExportFolderError("The folder window could not be opened.") from exc
