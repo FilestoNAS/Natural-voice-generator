@@ -286,6 +286,14 @@ changes until **✓ Use this take** (`batch.accept_take()`): it replaces the lin
 file (and the export-folder copy), sets status `done`, check `fixed: spoken as` or
 `fixed: own recording`, and saves `spoken_as`. **↻ Try again** makes another take
 the same way. Recordings are decoded by FFmpeg to 16 kHz mono and must be 0.3–30 s.
+A microphone recording makes a take as soon as it stops.
+
+**⚑ Fix all flagged lines, one by one** (above the panel) queues every line whose
+`check` is `listen: …` and whose file exists (`batch.flagged_rows()`), opens the panel
+on the first, and shows "Flagged line X of N", the text to say and what Whisper heard.
+✓ Use this take saves and moves to the next line; ⏭ Skip moves on without saving.
+Clicking another line in the table doesn't break the queue: it only advances when the
+accepted line is the queued one.
 
 All styling lives in `nvg/ui/theme.py` (theme object + CSS string). Gradio 6.8 takes
 `theme`, `css` and `head` in `launch()` (see `nvg/ui/app.py:launch_kwargs`). Fonts are

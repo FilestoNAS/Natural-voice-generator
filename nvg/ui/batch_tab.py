@@ -17,6 +17,7 @@ from nvg.batch import (
     accept_take,
     build_zip,
     copy_results,
+    flagged_rows,
     make_take,
     plan_batch,
     run_batch,
@@ -172,26 +173,31 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                 sel_audio = gr.Audio(label="Listen", interactive=False, buttons=[])
                 sel_path = gr.State("")
                 sel_row = gr.State(None)  # sheet row number of the selected line
-            with gr.Accordion("🛠 Fix pronunciation of the selected line", open=False):
+            with gr.Row():
+                flag_btn = gr.Button("⚑ Fix all flagged lines, one by one", variant="primary")
+                skip_btn = gr.Button("⏭ Skip to next flagged line", interactive=False)
+            queue = gr.State(None)  # {"rows": [row numbers], "pos": index}
+            with gr.Accordion("🛠 Fix pronunciation of the selected line", open=False) as fix_panel:
+                queue_info = gr.HTML("")
                 gr.Markdown(
-                    "Wrong word? Write it **the way it should sound** (for example "
-                    "*paas-ei-jeren*), or **say the line yourself**: the app keeps your "
-                    "pronunciation and timing and turns it into the character's voice. "
-                    "Pick your external mic in the microphone list of the recorder."
-                )
-                fix_spoken = gr.Textbox(
-                    label="Spoken as (how it must sound)",
-                    placeholder="Select a line first, then change the words that sound wrong",
-                    lines=1,
+                    "Wrong word? **Say the line yourself**: the app keeps your pronunciation "
+                    "and timing and turns it into the character's voice (pick your external "
+                    "mic in the recorder's microphone list). Or write it **the way it should "
+                    "sound**, for example *paas-ei-jeren*."
                 )
                 fix_mic = gr.Audio(
-                    label="Or say it yourself (record or upload)",
+                    label="Say it yourself (record or upload)",
                     sources=["microphone", "upload"],
                     type="filepath",
                 )
+                fix_spoken = gr.Textbox(
+                    label="Or write how it must sound (Spoken as)",
+                    placeholder="Select a line first, then change the words that sound wrong",
+                    lines=1,
+                )
                 with gr.Row():
-                    take_text_btn = gr.Button("🔤 New take from text", interactive=False)
                     take_mic_btn = gr.Button("🎙 New take from my recording", interactive=False)
+                    take_text_btn = gr.Button("🔤 New take from text", interactive=False)
                 take_audio = gr.Audio(label="New take", interactive=False, buttons=[])
                 take_info = gr.HTML("")
                 with gr.Row():
@@ -287,11 +293,60 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
         again, [source, *choice, sel_row, fix_spoken, fix_mic, take_state], take_outputs,
         **engine_job,
     )  # fmt: skip
+    # A recording that just stopped goes straight into a new take (voice conversion).
+    fix_mic.stop_recording(
+        take_from_mic, [source, *choice, sel_row, fix_mic], take_outputs, **engine_job
+    )
+
+    # ⚑ Step through every flagged line: each one is selected in turn in this panel.
+    details = [sel_id, sel_file, sel_audio, show_btn, sel_path, sel_row, fix_spoken]
+    take_reset = [
+        take_audio, take_info, accept_btn, retry_btn, take_state, take_text_btn, take_mic_btn
+    ]  # fmt: skip
+    queue_outputs = [*details, *take_reset, fix_mic, queue_info, skip_btn, fix_panel]
+
+    def show_queue(path, text, fmt, ch, q):
+        if not q:
+            return [gr.update()] * len(queue_outputs)
+        plan = _plan(ctx, path, fmt, ch)
+        row_number = queue_row(q)
+        header = queue_line(plan, q)
+        if row_number is None:  # finished
+            return [
+                *_EMPTY_DETAILS, *clear_take(ctx, None), None, header,
+                gr.update(interactive=False), gr.update(open=True),
+            ]  # fmt: skip
+        return [
+            *row_details(ctx, path, text, fmt, ch, row_number),
+            *clear_take(ctx, row_number),
+            None,
+            header,
+            gr.update(interactive=True),
+            gr.update(open=True),
+        ]
+
+    show = (show_queue, [source, folder.textbox, *choice, queue], queue_outputs)
+    flag_btn.click(
+        lambda path, fmt, ch: load_flagged(ctx, path, fmt, ch),
+        [source, *choice],
+        queue,
+        concurrency_limit=None,
+    ).then(*show, concurrency_limit=None)
+    skip_btn.click(advance, queue, queue, concurrency_limit=None).then(
+        *show, concurrency_limit=None
+    )
+
+    def next_after_accept(q, row):
+        # Only move on when the accepted line is the one the queue was on.
+        return advance(q) if q and str(queue_row(q)) == str(row) else gr.update()
+
     accept_btn.click(
         lambda path, fmt, ch, row, state, text: use_take(ctx, path, fmt, ch, row, state, text),
         [source, *choice, sel_row, take_state, folder.textbox],
         [table, sel_audio, sel_file, sel_path, *take_outputs],
         concurrency_limit=None,
+    ).then(next_after_accept, [queue, sel_row], queue, concurrency_limit=None).then(
+        *show, concurrency_limit=None
     )
     show_btn.click(open_in_folder, sel_path, None, concurrency_limit=None)
     copy_btn.click(
@@ -493,14 +548,25 @@ def select_row(
     evt: gr.SelectData,
 ) -> list:
     """Table click: show the line's ID, file name and audio, and where to find it."""
-    empty = ["", "", None, gr.update(interactive=False), "", None, ""]
-    if not path or evt is None or not evt.row_value:
-        return empty
+    if evt is None or not evt.row_value:
+        return list(_EMPTY_DETAILS)
+    # the "row" column survives sorting the table
+    return row_details(ctx, path, folder_text, fmt, ch, evt.row_value[0])
+
+
+_EMPTY_DETAILS = ("", "", None, gr.update(interactive=False), "", None, "")
+
+
+def row_details(
+    ctx: AppContext, path: str | None, folder_text: str | None, fmt: str, ch: str, row_number
+) -> list:
+    """ID, file name, audio, Show-in-folder target, row number and spoken-as text of a line."""
+    if not path or row_number is None:
+        return list(_EMPTY_DETAILS)
     plan = _plan(ctx, path, fmt, ch)
-    shown_row = evt.row_value[0]  # the "row" column survives sorting the table
-    row = next((r for r in plan.rows if str(r.row) == str(shown_row)), None)
+    row = _find_row(plan, row_number)
     if row is None:
-        return empty
+        return list(_EMPTY_DETAILS)
     audio = plan.audio_path(row)
     found = audio if audio.exists() else None
     try:
@@ -635,3 +701,42 @@ def stop_run() -> None:
     for event in list(_STOP_EVENTS.values()):
         event.set()
     gr.Info("Stopping after the current row…")
+
+
+def queue_line(plan: BatchPlan, queue: dict | None) -> str:
+    """Header above the fix panel while stepping through flagged lines."""
+    if not queue or not queue.get("rows"):
+        return ""
+    rows, pos = queue["rows"], queue["pos"]
+    if pos >= len(rows):
+        return html.queue_done(len(rows))
+    row = _find_row(plan, rows[pos])
+    if row is None:
+        return ""
+    heard = str(plan.frame.at[row.index, "heard"] or "")
+    return html.queue_line(pos + 1, len(rows), row.id, row.text, heard)
+
+
+def load_flagged(ctx: AppContext, path: str | None, fmt: str, ch: str) -> dict | None:
+    """⚑ button: queue every flagged line, starting at the first."""
+    if not path:
+        gr.Warning("Drop a spreadsheet first.")
+        return None
+    plan = _plan(ctx, path, fmt, ch)
+    rows = [r.row for r in flagged_rows(plan)]
+    if not rows:
+        gr.Info("No flagged lines: Whisper heard every finished line correctly.")
+        return None
+    return {"rows": rows, "pos": 0}
+
+
+def advance(queue: dict | None) -> dict | None:
+    if not queue:
+        return None
+    return {"rows": queue["rows"], "pos": min(queue["pos"] + 1, len(queue["rows"]))}
+
+
+def queue_row(queue: dict | None):
+    if not queue or queue["pos"] >= len(queue["rows"]):
+        return None
+    return queue["rows"][queue["pos"]]

@@ -241,3 +241,22 @@ def take_result(how: str, heard: str, passed: bool | None, intended: str) -> str
         f'<div class="nvg-verify {cls}"><b>{icon} New take {made}. Whisper heard:</b> '
         f"“{escape(heard)}”<span>{note}</span></div>"
     )
+
+
+def queue_line(position: int, total: int, line_id: str, text: str, heard: str) -> str:
+    """Header while stepping through flagged lines: which line, what to say."""
+    was = f"<span>Whisper heard: “{escape(heard)}”</span>" if heard else ""
+    return (
+        f'<div class="nvg-queue"><div><b>Flagged line {position} of {total}</b> · '
+        f"<code>{escape(line_id)}</code></div><div>Say: “{escape(text)}”</div>{was}"
+        "<small>Record it with the mic below: the new take is made when you stop. Or write "
+        "it in Spoken as. ✓ Use this take saves it and moves to the next line.</small></div>"
+    )
+
+
+def queue_done(total: int) -> str:
+    return (
+        f'<div class="nvg-queue done"><b>✓ All {total} flagged lines handled.</b>'
+        "<small>Download the zip or the updated sheet, or copy to the export folder.</small>"
+        "</div>"
+    )
