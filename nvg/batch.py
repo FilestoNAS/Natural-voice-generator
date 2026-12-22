@@ -473,6 +473,17 @@ def make_take(
     return Take(Path(path), how, spoken.strip(), heard, passed)
 
 
+APPROVED = "ok: approved by you"
+
+
+def approve_line(plan: BatchPlan, row: PlannedRow) -> None:
+    """The user listened to a flagged line and keeps it as it is."""
+    if not plan.is_done(row):
+        raise SynthesisError("this line has no finished audio yet")
+    plan.frame.at[row.index, "check"] = APPROVED
+    write_progress(plan.frame, plan.progress_path)
+
+
 def accept_take(plan: BatchPlan, row: PlannedRow, take: Take, export_folder: Path | None = None):
     """Use a take as the line's audio: replace the file, record it in the progress sheet
     (status done, check 'fixed: …', spoken_as) and copy it to the export folder."""

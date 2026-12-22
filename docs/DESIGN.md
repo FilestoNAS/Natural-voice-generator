@@ -308,7 +308,9 @@ it is found, played, flagged and fixed in place (`_use_rendered_format`).
 **⚑ Fix all flagged lines, one by one** (above the panel) queues every line whose
 `check` is `listen: …` and whose file exists (`batch.flagged_rows()`), opens the panel
 on the first, and shows "Flagged line X of N", the text to say and what Whisper heard.
-✓ Use this take saves and moves to the next line; ⏭ Skip moves on without saving.
+✓ Use this take saves and moves to the next line; **✓ Sounds OK, keep this line**
+keeps the original (check `ok: approved by you`, no longer flagged) and moves on;
+⏭ Skip moves on without saving.
 Clicking another line in the table doesn't break the queue: it only advances when the
 accepted line is the queued one.
 

@@ -16,6 +16,7 @@ from nvg.batch import (
     BatchPlan,
     Take,
     accept_take,
+    approve_line,
     build_zip,
     copy_results,
     flagged_rows,
@@ -176,6 +177,7 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                 sel_row = gr.State(None)  # sheet row number of the selected line
             with gr.Row():
                 flag_btn = gr.Button("⚑ Fix all flagged lines, one by one", variant="primary")
+                keep_btn = gr.Button("✓ Sounds OK, keep this line")
                 skip_btn = gr.Button("⏭ Skip to next flagged line", interactive=False)
             queue = gr.State(None)  # {"rows": [row numbers], "pos": index}
             with gr.Accordion("🛠 Fix pronunciation of the selected line", open=False) as fix_panel:
@@ -386,6 +388,15 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
     def next_after_accept(q, row):
         # Only move on when the accepted line is the one the queue was on.
         return advance(q) if q and str(queue_row(q)) == str(row) else gr.update()
+
+    keep_btn.click(
+        lambda path, fmt, ch, row: keep_line(ctx, path, fmt, ch, row),
+        [source, *choice, sel_row],
+        [table, take_info],
+        concurrency_limit=None,
+    ).then(next_after_accept, [queue, sel_row], queue, concurrency_limit=None).then(
+        *show, concurrency_limit=None
+    )
 
     accept_btn.click(
         lambda path, fmt, ch, row, state, text: use_take(ctx, path, fmt, ch, row, state, text),
@@ -854,3 +865,22 @@ def stop_pc_recording(ctx: AppContext) -> list:
         gr.Warning(f"Recording failed: {exc}")
         return [gr.update(), *buttons, "", False]
     return [str(path), *buttons, "", True]
+
+
+def keep_line(ctx: AppContext, path: str | None, fmt: str, ch: str, row_number) -> list:
+    """✓ Sounds OK: the user approves the line as it is (check 'ok: approved by you')."""
+    if not path or row_number is None:
+        gr.Warning("Click a line in the table first (or ⚑ Fix all flagged lines).")
+        return [gr.update(), gr.update()]
+    plan = _plan(ctx, path, fmt, ch)
+    row = _find_row(plan, row_number)
+    try:
+        approve_line(plan, row)
+    except SynthesisError as exc:
+        gr.Warning(str(exc))
+        return [gr.update(), gr.update()]
+    return [
+        plan_table(plan),
+        '<div class="nvg-verify ok"><b>✓ Kept as it is.</b><span>The sheet says '
+        "“ok: approved by you”.</span></div>",
+    ]

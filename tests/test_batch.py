@@ -227,3 +227,18 @@ def test_from_sheet_finds_lines_rendered_in_another_format(sheet, bank, settings
     assert first.fmt == "ogg" and again.audio_path(first).name == "en_001_tim_nl.ogg"
     assert again.is_done(first)
     assert [r.row for r in flagged_rows(again)] == [2]
+
+
+def test_approving_a_flagged_line_unflags_it(sheet, bank, settings, engine):
+    from nvg.batch import APPROVED, approve_line, flagged_rows
+    from nvg.sheet_io import write_progress
+
+    plan = plan_batch(sheet, bank, settings)
+    list(run_batch(plan, engine, settings, export=fake_export))
+    plan.frame.loc[0, "check"] = "listen: best of 4"
+    write_progress(plan.frame, plan.progress_path)
+    again = plan_batch(sheet, bank, settings)
+    approve_line(again, again.rows[0])
+    final = plan_batch(sheet, bank, settings)
+    assert final.frame.loc[0, "check"] == APPROVED
+    assert flagged_rows(final) == []
