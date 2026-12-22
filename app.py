@@ -77,6 +77,9 @@ def main() -> None:
     parser.add_argument("--config", type=Path, help="settings file (default config/settings.toml)")
     args = parser.parse_args()
 
+    from nvg.version import app_version
+
+    print(f"Natural Voice Generator {app_version()}")
     settings = load_settings(args.config)
     if args.no_check:
         settings.verify.enabled = False
