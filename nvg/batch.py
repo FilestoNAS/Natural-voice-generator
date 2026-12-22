@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
 import threading
@@ -24,6 +25,7 @@ from nvg.audio_export import (
 )
 from nvg.emotions import normalize_emotion, resolve_line_settings
 from nvg.engines.base import TTSEngine
+from nvg.export_folder import copy_into
 from nvg.languages import LanguageError, normalize_language
 from nvg.settings import Settings
 from nvg.sheet_io import output_suffix, read_sheet, write_progress
@@ -235,6 +237,7 @@ def run_batch(
     export: Callable[..., Path] = export_audio,
     verifier: Verifier | None = None,
     recheck: bool = False,
+    export_folder: Path | None = None,
 ) -> Iterator[BatchEvent]:
     """Process every row, yielding one event per row. Progress is saved after each row.
 
@@ -242,7 +245,8 @@ def run_batch(
     regenerated when the words don't match. With recheck=True, rows that are already
     done are checked too (from their audio file) and regenerated only if they fail.
     Errors never stop the batch; they are written to the row's status. Setting `stop`
-    finishes the current row, saves, and ends the run.
+    finishes the current row, saves, and ends the run. With export_folder, each finished
+    audio file is also copied there as soon as it is made (see copy_results for the rest).
     """
     ffmpeg = find_ffmpeg(settings.audio.ffmpeg_path)
     if not ffmpeg:
@@ -270,6 +274,9 @@ def run_batch(
         plan.frame.at[row.index, "status"] = status
         if status == DONE:
             plan.frame.at[row.index, "file"] = plan.audio_path(row).name
+            if export_folder is not None:
+                with contextlib.suppress(OSError):  # copy_results reports it at the end
+                    copy_into(plan.audio_path(row), export_folder)
         write_progress(plan.frame, plan.progress_path)
         engine.clear_cache()
         check = str(plan.frame.at[row.index, "check"]) if status == DONE else ""
@@ -333,10 +340,38 @@ def _process_row(
     return DONE
 
 
+def updated_sheet_name(plan: BatchPlan) -> str:
+    return f"{safe_filename(plan.source.stem, 60)}_updated{plan.progress_path.suffix}"
+
+
+def copy_results(plan: BatchPlan, folder: Path) -> tuple[int, list[str]]:
+    """Copy every finished audio file and the updated sheet into the export folder.
+
+    Files already there with the same size and an equal or newer time are skipped.
+    Returns (files copied, names that failed).
+    """
+    copied, failed = 0, []
+    sources = [(plan.audio_path(r), None) for r in plan.rows if plan.is_done(r)]
+    if plan.progress_path.exists():
+        sources.append((plan.progress_path, updated_sheet_name(plan)))
+    for src, name in sources:
+        dst = folder / (name or src.name)
+        try:
+            if dst.exists():
+                a, b = src.stat(), dst.stat()
+                if a.st_size == b.st_size and b.st_mtime >= a.st_mtime:
+                    continue
+            copy_into(src, folder, name)
+            copied += 1
+        except OSError:
+            failed.append(dst.name)
+    return copied, failed
+
+
 def build_zip(plan: BatchPlan) -> Path:
     """Zip all generated audio plus the updated sheet into the job folder."""
     zip_path = plan.job_dir / f"{plan.job_dir.name}.zip"
-    updated_name = f"{safe_filename(plan.source.stem, 60)}_updated{plan.progress_path.suffix}"
+    updated_name = updated_sheet_name(plan)
     tmp = zip_path.with_suffix(".zip.part")
     with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for row in plan.rows:

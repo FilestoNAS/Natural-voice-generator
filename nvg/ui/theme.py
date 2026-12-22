@@ -146,6 +146,7 @@ footer { display: none !important; }
 /* ---------- generate button ---------- */
 #generate-btn { min-height: 54px; font-size: 1.05rem; font-weight: 700; }
 .nvg-hint-left { font-size: .8rem; color: var(--body-text-color-subdued); }
+.nvg-folder-row { align-items: flex-end !important; flex-wrap: wrap; }
 .nvg-hint { font-size: .8rem; color: var(--body-text-color-subdued); text-align: right; }
 
 /* ---------- Whisper check result ---------- */

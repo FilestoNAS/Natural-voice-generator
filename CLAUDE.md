@@ -49,10 +49,12 @@ the same PR when behavior changes.
 | `nvg/text.py` | Cleaning and sentence chunking |
 | `nvg/audio_export.py` | FFmpeg loudnorm/resample/channels/format/tempo |
 | `nvg/sheet_io.py` | Read xlsx/xlsm/xls/csv/ods; atomic progress writes |
-| `nvg/batch.py` | Row loop with skip/resume and per-row status |
+| `nvg/batch.py` | Row loop with skip/resume and per-row status; `copy_results()` to the export folder |
+| `nvg/export_folder.py` | Export folder: validate/create, copy, native folder dialog (Tk in a child process) |
 | `nvg/ui/app.py` | Builds the Blocks app; `launch_kwargs()` (Gradio 6: theme/css/head go to `launch()`) |
 | `nvg/ui/context.py` | `AppContext`: settings, engine, voice bank, ffmpeg; `reload()` |
 | `nvg/ui/html.py` | Escaped HTML fragments (header, banners, cards, stats, progress) |
+| `nvg/ui/folder.py` | Export folder field + Browse button, remembered per tab |
 | `nvg/ui/theme.py` | All UI styling (theme + CSS) |
 | `nvg/ui/studio_tab.py`, `nvg/ui/batch_tab.py` | The two tabs |
 | `voices/` | Voice bank; `profile.example.json` is the canonical profile |

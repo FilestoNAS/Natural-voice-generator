@@ -302,6 +302,24 @@ Raw model audio is written to a temp float WAV, then FFmpeg (via
 - Codecs: WAV `pcm_s16le`, MP3 `libmp3lame -q:a 2` (~190 kbps VBR), OGG
   `libvorbis -q:a 6`.
 
+### Export folder
+
+Both tabs have an *Export folder* field with a *Browse…* button. Browse opens the
+system folder dialog (Tk `askdirectory` in a child process, since the app runs on
+the user's own PC; on Windows that dialog has a *New folder* button). A typed path
+that doesn't exist yet is created (`nvg/export_folder.py: resolve_export_folder`);
+relative paths and files are refused with a readable message. Empty = download only.
+
+- Voice Studio: the export is written to `output/studio/` as before (so the download
+  still works: Gradio only serves `allowed_paths`) and copied into the folder.
+- Excel Batch: the job folder under `output/` stays the working copy (resume, zip).
+  Each finished audio file is copied into the export folder as soon as it is made,
+  and at the end the updated sheet is copied as `<sheet>_updated.<ext>`
+  (`batch.copy_results`, skips files that are already up to date). *Copy finished
+  files to the export folder* does the same for a run that finished earlier.
+- Each tab remembers its folder in the browser (`BrowserState`, created outside the
+  tabs because a tab that isn't open yet doesn't load its state).
+
 ## 10b. Pronunciation check (Whisper)
 
 Found on the first real run (LOLO, 38 English lines): Chatterbox sometimes invents

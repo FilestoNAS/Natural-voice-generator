@@ -15,10 +15,12 @@ import numpy as np
 from nvg.audio_export import ExportOptions, FFmpegError, export_audio
 from nvg.batch import safe_filename
 from nvg.emotions import EMOTION_PRESETS, resolve_line_settings
+from nvg.export_folder import ExportFolderError, copy_into, resolve_export_folder
 from nvg.languages import SUPPORTED_LANGUAGES
 from nvg.synthesis import SynthesisError, synthesize_verified
 from nvg.ui import html
 from nvg.ui.context import AppContext
+from nvg.ui.folder import FolderPicker, folder_picker
 from nvg.voicebank import (
     CATEGORIES,
     RANGES,
@@ -54,6 +56,7 @@ class StudioOutputs:
     last_choice: gr.BrowserState
     restore: Callable[[list[str] | None], list]
     restore_outputs: list[gr.components.Component]
+    folder: FolderPicker
 
 
 def voice_choices(bank: VoiceBank, category: str = ALL, query: str = "") -> list[tuple[str, str]]:
@@ -84,7 +87,9 @@ def _slider_updates(ctx: AppContext, char_id: str | None, emotion: str, language
 
 
 def build_studio_tab(
-    ctx: AppContext, refresh_shell: list[gr.components.Component]
+    ctx: AppContext,
+    refresh_shell: list[gr.components.Component],
+    folder_saved: gr.BrowserState,
 ) -> StudioOutputs:
     """Build the tab inside the current gr.Tab context."""
     last_choice = gr.BrowserState(["", "en"], storage_key="nvg-studio-last")
@@ -229,6 +234,7 @@ def build_studio_tab(
                         label="Channels",
                         elem_classes="nvg-pills",
                     )
+                folder = folder_picker(folder_saved)
                 export_btn = gr.Button("⬇️ Export file", variant="secondary")
                 export_file = gr.File(label="Download", visible=False)
 
@@ -325,11 +331,15 @@ def build_studio_tab(
             html.verification(verified.check, heard, line_text),
         )
 
-    def export(state: dict | None, fmt_v: str, ch: str):
+    def export(state: dict | None, fmt_v: str, ch: str, folder_text: str):
         if not state:
             raise gr.Error("Generate a line first.")
         if not ctx.ffmpeg:
             raise gr.Error("FFmpeg is needed to export. Install it and restart the app.")
+        try:
+            target = resolve_export_folder(folder_text)
+        except ExportFolderError as exc:
+            raise gr.Error(str(exc)) from exc
         stamp = time.strftime("%Y%m%d_%H%M%S")
         dst = ctx.settings.output_dir / "studio" / safe_filename(f"{state['name']}_{stamp}")
         try:
@@ -343,6 +353,12 @@ def build_studio_tab(
             )
         except FFmpegError as exc:
             raise gr.Error(str(exc)) from exc
+        if target is not None:
+            try:
+                saved = copy_into(path, target)
+            except OSError as exc:
+                raise gr.Error(f"Can't save in '{target}': {exc.strerror or exc}.") from exc
+            gr.Info(f"Saved to {saved}")
         return gr.update(value=str(path), visible=True)
 
     def save_defaults(char_id, exag, cfg, pace_v, temp):
@@ -483,7 +499,7 @@ def build_studio_tab(
         concurrency_limit=1,
         concurrency_id="engine",
     )
-    export_btn.click(export, [take, fmt, channels], export_file)
+    export_btn.click(export, [take, fmt, channels, folder.textbox], export_file)
     create_btn.click(
         create,
         [new_name, new_category, new_language, new_audio, new_desc, category, search],
@@ -491,5 +507,8 @@ def build_studio_tab(
     )
 
     return StudioOutputs(
-        last_choice=last_choice, restore=restore, restore_outputs=[voice_grid, language]
+        last_choice=last_choice,
+        restore=restore,
+        restore_outputs=[voice_grid, language],
+        folder=folder,
     )
