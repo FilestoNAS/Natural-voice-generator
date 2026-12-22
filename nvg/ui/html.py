@@ -260,3 +260,10 @@ def queue_done(total: int) -> str:
         "<small>Download the zip or the updated sheet, or copy to the export folder.</small>"
         "</div>"
     )
+
+
+def recording(device: str) -> str:
+    return (
+        f'<div class="nvg-rec">● Recording from <b>{escape(device)}</b>… say the line, then '
+        "press ⏹ Stop + make take.</div>"
+    )

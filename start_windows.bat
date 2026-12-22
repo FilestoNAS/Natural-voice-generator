@@ -6,5 +6,7 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
+REM Packages added after the first install (quiet, only when missing)
+.venv\Scripts\python.exe -c "import sounddevice" 2>nul || .venv\Scripts\python.exe -m pip install -q "sounddevice==0.5.2"
 .venv\Scripts\python.exe app.py %*
 pause

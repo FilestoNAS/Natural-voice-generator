@@ -288,6 +288,16 @@ file (and the export-folder copy), sets status `done`, check `fixed: spoken as` 
 the same way. Recordings are decoded by FFmpeg to 16 kHz mono and must be 0.3–30 s.
 A microphone recording makes a take as soon as it stops.
 
+**Microphone on this PC** (`nvg/mic.py`): because the app runs on the user's own PC
+it can also record straight from the PC's inputs with `sounddevice` (PortAudio), so
+no browser microphone permission is needed. `list_inputs()` lists each physical input
+once (Windows lists every device per host API: WASAPI is preferred, then MME,
+DirectSound; WDM-KS and the "Sound Mapper" entries are skipped), default first.
+*🔄 Find mics* lists them again, *⏺ Record* starts, *⏹ Stop + make take* saves a mono
+WAV in `output/_recordings/` and makes the take. Without sounddevice or inputs the
+dropdown says so and only the browser recorder is used. `start_windows.bat` installs
+sounddevice when it is missing; `check_setup.py` lists the microphones.
+
 **⚑ Fix all flagged lines, one by one** (above the panel) queues every line whose
 `check` is `listen: …` and whose file exists (`batch.flagged_rows()`), opens the panel
 on the first, and shows "Flagged line X of N", the text to say and what Whisper heard.
