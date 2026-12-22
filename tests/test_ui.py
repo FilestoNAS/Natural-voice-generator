@@ -105,3 +105,10 @@ def test_flagged_queue_header():
     line = html.queue_line(2, 5, "nl_010", "Bij welk feest zoek je paaseieren?", "Pasajeren")
     assert "Flagged line 2 of 5" in line and "paaseieren" in line and "Pasajeren" in line
     assert "All 5 flagged lines" in html.queue_done(5)
+
+
+def test_version_is_shown_in_header():
+    from nvg import __version__
+    from nvg.version import app_version
+
+    assert app_version().startswith(f"v{__version__}")

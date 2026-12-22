@@ -7,6 +7,7 @@ from html import escape
 from nvg.emotions import LineSettings
 from nvg.languages import SUPPORTED_LANGUAGES
 from nvg.ui.context import AppContext
+from nvg.version import app_version
 from nvg.voicebank import MIN_REFERENCE_SECONDS, Character
 
 CATEGORY_ICONS = {"boys": "👦", "girls": "👧", "men": "👨", "women": "👩", "animation": "🦊"}
@@ -53,6 +54,7 @@ def header(ctx: AppContext) -> str:
     <div>
       <p class="nvg-title">Natural Voice Generator</p>
       <p class="nvg-subtitle">Character voicelines in Dutch, French and English, on your own PC</p>
+      <p class="nvg-version">{escape(app_version())}</p>
     </div>
   </div>
   <div class="nvg-chips">

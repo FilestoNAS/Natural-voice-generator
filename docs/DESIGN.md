@@ -317,6 +317,10 @@ keeps the original (check `ok: approved by you`, no longer flagged) and moves on
 Clicking another line in the table doesn't break the queue: it only advances when the
 accepted line is the queued one.
 
+The header shows the app version under the name: `v<__version__> · <git commit> ·
+<commit date>` (`nvg/version.py`; just the version when git is missing), so the owner
+can see which update is running. `app.py` prints the same line first in the console.
+
 All styling lives in `nvg/ui/theme.py` (theme object + CSS string). Gradio 6.8 takes
 `theme`, `css` and `head` in `launch()` (see `nvg/ui/app.py:launch_kwargs`). Fonts are
 system fonts and Gradio analytics are off, so the UI makes no online requests.
