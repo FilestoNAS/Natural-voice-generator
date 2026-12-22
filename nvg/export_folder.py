@@ -106,10 +106,13 @@ def show_in_folder(path: Path) -> None:
         raise ExportFolderError(f"'{target}' doesn't exist (yet).")
     try:
         if sys.platform == "win32":
+            # Explorer parses its own command line: with an argument list, Python quotes the
+            # whole '/select,<path>' and Explorer falls back to Documents when the path has
+            # spaces. Quote only the path. (A string command is still no shell.)
             if path.exists():
-                subprocess.Popen(["explorer", f"/select,{path}"])
+                subprocess.Popen(f'explorer /select,"{path}"')
             else:
-                subprocess.Popen(["explorer", str(target)])
+                subprocess.Popen(f'explorer "{target}"')
         elif sys.platform == "darwin":
             subprocess.Popen(["open", "-R", str(path)] if path.exists() else ["open", str(target)])
         else:

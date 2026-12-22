@@ -75,11 +75,13 @@ def test_show_in_folder_selects_file_on_windows(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
+    tmp_path = tmp_path / "Natural Voice Generator"  # spaces broke Explorer before
+    tmp_path.mkdir()
     audio = tmp_path / "fr-FR_6392_lolo_fr.ogg"
     audio.write_bytes(b"x")
     show_in_folder(audio)
-    assert calls[-1] == ["explorer", f"/select,{audio}"]
+    assert calls[-1] == f'explorer /select,"{audio}"'
     show_in_folder(tmp_path / "not_made_yet.ogg")  # no file yet: open its folder
-    assert calls[-1] == ["explorer", str(tmp_path)]
+    assert calls[-1] == f'explorer "{tmp_path}"'
     with pytest.raises(ExportFolderError):
         show_in_folder(tmp_path / "missing" / "x.ogg")
