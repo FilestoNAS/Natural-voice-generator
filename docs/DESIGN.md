@@ -254,7 +254,9 @@ form:
 
 Also built: a **New voice** panel (name, category, language, upload or record a
 clip, with its length shown under the player and a warning below 3 s or above
-10 s, since the model only listens to the first 10 s; it creates the folder, converts the clip to mono WAV cut to 15 s and writes
+10 s, since the model only listens to the first 10 s. Uploads or recordings over
+30 s are cut to their first 30 s (`voicebank.shorten_clip`): Gradio draws the waveform
+at 20 px/s, so longer clips scroll and hide their end time; it creates the folder, converts the clip to mono WAV cut to 15 s and writes
 `profile.json`), **Save as voice defaults** (writes the sliders to `profile.json`),
 **Manage voice** (move a voice to another category, or delete it: deleted voices are
 moved to `voices/_deleted/` so they can be restored), **Rescan voices**, and a preview that is already loudness-normalized so it sounds

@@ -200,10 +200,19 @@ def verification(check: str, heard: str, intended: str) -> str:
     )
 
 
-def clip_length(seconds: float | None) -> str:
-    """Hint under the New voice clip: its full length and whether it fits."""
+def clip_length(seconds: float | None, original: float | None = None) -> str:
+    """Hint under the New voice clip: its full length and whether it fits.
+
+    `original` is the length before the app shortened a long clip.
+    """
     if seconds is None:
         return ""
+    if original is not None:
+        return (
+            f'<div class="nvg-clip warn">Your clip was <b>{original:.0f} s</b>; kept the first '
+            f"<b>{seconds:.0f} s</b> so it fits in the player. The voice model only listens to "
+            "the first 10 s: trim it to your best 5–10 s with ✂.</div>"
+        )
     length = f"<b>{seconds:.1f} s</b>"
     if seconds < MIN_REFERENCE_SECONDS:
         return (
