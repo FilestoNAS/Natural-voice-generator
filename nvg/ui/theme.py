@@ -145,6 +145,9 @@ footer { display: none !important; }
 
 /* ---------- generate button ---------- */
 #generate-btn { min-height: 54px; font-size: 1.05rem; font-weight: 700; }
+.nvg-clip { font-size: .85rem; padding: 6px 10px; border-radius: 8px; }
+.nvg-clip.ok { color: #047857; background: rgba(16,185,129,.10); }
+.nvg-clip.warn { color: #b45309; background: rgba(245,158,11,.12); }
 .nvg-hint-left { font-size: .8rem; color: var(--body-text-color-subdued); }
 .nvg-folder-row { align-items: flex-end !important; flex-wrap: wrap; }
 .nvg-hint { font-size: .8rem; color: var(--body-text-color-subdued); text-align: right; }
