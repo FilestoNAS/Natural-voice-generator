@@ -242,3 +242,14 @@ def test_approving_a_flagged_line_unflags_it(sheet, bank, settings, engine):
     final = plan_batch(sheet, bank, settings)
     assert final.frame.loc[0, "check"] == APPROVED
     assert flagged_rows(final) == []
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg on PATH")
+def test_text_take_uses_the_variation_setting(sheet, bank, settings, engine):
+    from nvg.batch import make_take
+
+    plan = plan_batch(sheet, bank, settings)
+    make_take(plan, plan.rows[0], engine, settings, spoken="Hoi", temperature=0.5,
+              export=fake_export)  # fmt: skip
+    assert engine.requests[-1].temperature == 0.5
+    assert engine.requests[-1].reference_audio == plan.rows[0].character.reference_audio

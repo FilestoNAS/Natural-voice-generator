@@ -10,7 +10,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -424,6 +424,7 @@ def make_take(
     recording: Path | None = None,
     verifier: Verifier | None = None,
     export: Callable[..., Path] = export_audio,
+    temperature: float | None = None,
 ) -> Take:
     """Make one new take of a line: from a respelling (`spoken`) or, with `recording`,
     by voice conversion of the user's own recording into the character's voice.
@@ -436,6 +437,8 @@ def make_take(
     if not ffmpeg:
         raise FFmpegError("ffmpeg not found (install it or set ffmpeg_path in settings.toml)")
     line = resolve_line_settings(row.character, row.language, row.emotion)
+    if temperature is not None:  # "Variation" in the fix panel: lower = steadier voice
+        line = replace(line, temperature=max(0.05, min(2.0, float(temperature))))
     if recording is not None:
         if not getattr(engine, "supports_conversion", False):
             raise SynthesisError(f"the {engine.name} engine can't use a recording")

@@ -45,6 +45,8 @@ TABLE_COLUMNS = [
     "check",
 ]
 _STOP_EVENTS: dict[str, threading.Event] = {}
+# Default "Variation" (temperature) for text takes: steadier than the usual 0.8.
+TAKE_VARIATION = 0.5
 
 
 def plan_table(plan: BatchPlan, live: dict[int, str] | None = None):
@@ -219,6 +221,14 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                     placeholder="Select a line first, then change the words that sound wrong",
                     lines=1,
                 )
+                take_var = gr.Slider(
+                    0.1,
+                    1.0,
+                    value=TAKE_VARIATION,
+                    step=0.05,
+                    label="Variation for text takes (lower = steadier voice, closer to the "
+                    "reference; the batch uses the voice's own setting)",
+                )
                 with gr.Row():
                     take_mic_btn = gr.Button("🎙 New take from my recording", interactive=False)
                     take_text_btn = gr.Button("🔤 New take from text", interactive=False)
@@ -294,27 +304,27 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
 
     take_outputs = [take_audio, take_info, accept_btn, retry_btn, take_state]
 
-    def take_from_text(path, fmt, ch, row, spoken):
-        return new_take(ctx, path, fmt, ch, row, spoken=spoken)
+    def take_from_text(path, fmt, ch, row, spoken, variation):
+        return new_take(ctx, path, fmt, ch, row, spoken=spoken, temperature=variation)
 
     def take_from_mic(path, fmt, ch, row, recording):
         return new_take(ctx, path, fmt, ch, row, recording=recording, mode="mic")
 
-    def again(path, fmt, ch, row, spoken, recording, state):
+    def again(path, fmt, ch, row, spoken, recording, state, variation):
         mode = (state or {}).get("mode", "text")
         if mode == "mic":
             return new_take(ctx, path, fmt, ch, row, recording=recording, mode="mic")
-        return new_take(ctx, path, fmt, ch, row, spoken=spoken)
+        return new_take(ctx, path, fmt, ch, row, spoken=spoken, temperature=variation)
 
     engine_job = {"concurrency_limit": 1, "concurrency_id": "engine"}
     take_text_btn.click(
-        take_from_text, [source, *choice, sel_row, fix_spoken], take_outputs, **engine_job
+        take_from_text, [source, *choice, sel_row, fix_spoken, take_var], take_outputs, **engine_job
     )
     take_mic_btn.click(
         take_from_mic, [source, *choice, sel_row, fix_mic], take_outputs, **engine_job
     )
     retry_btn.click(
-        again, [source, *choice, sel_row, fix_spoken, fix_mic, take_state], take_outputs,
+        again, [source, *choice, sel_row, fix_spoken, fix_mic, take_state, take_var], take_outputs,
         **engine_job,
     )  # fmt: skip
     # The browser recorder only lists microphones after the site may use them.
@@ -674,6 +684,7 @@ def new_take(
     spoken: str = "",
     recording: str | None = None,
     mode: str = "text",
+    temperature: float | None = None,
 ) -> list:
     """Make one new take for the selected line (nothing is replaced yet).
 
@@ -702,6 +713,7 @@ def new_take(
             spoken="" if mode == "mic" else spoken,
             recording=Path(recording) if mode == "mic" else None,
             verifier=ctx.verifier,
+            temperature=temperature,
         )
     except (SynthesisError, FFmpegError, OSError, RuntimeError) as exc:
         gr.Warning(f"Could not make a new take: {exc}")
