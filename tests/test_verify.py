@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 from conftest import needs_ffmpeg
@@ -136,3 +137,40 @@ def test_whisper_uses_long_form_for_audio_over_30_seconds(monkeypatch):
     assert v.transcribe(np.zeros(5 * WHISPER_SR, np.float32), WHISPER_SR, "nl") == "hallo"
     v.transcribe(np.zeros(31 * WHISPER_SR, np.float32), WHISPER_SR, "nl")
     assert calls == [{}, {"return_timestamps": True}]
+
+
+class RunawayEngine(FakeEngine):
+    """First `runaways` generations babble on for 40 s, like Chatterbox on "drie"."""
+
+    def __init__(self, runaways: int) -> None:
+        super().__init__()
+        self.runaways = runaways
+
+    def generate(self, request):
+        audio = super().generate(request)
+        if self.runaways > 0:
+            self.runaways -= 1
+            return np.zeros(40 * self.sample_rate, np.float32) + 0.01
+        return audio
+
+
+def test_runaway_generation_is_retried_without_whisper(bank):
+    engine = RunawayEngine(runaways=2)
+    engine.load()
+    tim = bank.characters["tim"]
+    line = resolve_line_settings(tim, "nl", None)
+    out = synthesize_verified(engine, None, tim, "nl", "drie", line, TextSettings(),
+                              VerifySettings(max_attempts=4))  # fmt: skip
+    assert out.attempts == 3 and not out.runaway
+    assert out.result.audio.size / out.result.sample_rate < 4
+    assert out.check == "ok after 3 tries"
+
+
+def test_runaway_every_time_is_flagged(bank):
+    engine = RunawayEngine(runaways=9)
+    engine.load()
+    tim = bank.characters["tim"]
+    line = resolve_line_settings(tim, "nl", None)
+    out = synthesize_verified(engine, FakeVerifier(default="drie"), tim, "nl", "drie", line,
+                              TextSettings(), VerifySettings(max_attempts=3))  # fmt: skip
+    assert out.runaway and out.check == "listen: too long, best of 3"

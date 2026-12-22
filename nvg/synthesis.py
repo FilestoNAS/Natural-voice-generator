@@ -9,6 +9,7 @@ import numpy as np
 
 from nvg.emotions import LineSettings
 from nvg.engines.base import GenerationRequest, TTSEngine, is_out_of_memory
+from nvg.pacing import count_syllables
 from nvg.settings import TextSettings, VerifySettings
 from nvg.text import chunk_text, clean_text
 from nvg.verify import Verification, Verifier, judge
@@ -98,12 +99,15 @@ class VerifiedResult:
     result: SynthesisResult
     verification: Verification | None  # None when no verifier is used
     attempts: int
+    runaway: bool = False  # even the best try was far too long for the text
 
     @property
     def check(self) -> str:
         """Short text for the sheet's 'check' column."""
+        if self.runaway:
+            return f"listen: too long, best of {self.attempts}"
         if self.verification is None:
-            return ""
+            return f"ok after {self.attempts} tries" if self.attempts > 1 else ""
         if not self.verification.passed:
             return f"listen: best of {self.attempts}"
         return "ok" if self.attempts == 1 else f"ok after {self.attempts} tries"
@@ -119,6 +123,16 @@ def verify_audio(
     return judge(clean_text(text), heard, settings.max_wer)
 
 
+def runaway_limit(text: str, language: str) -> float:
+    """Longest plausible length (s) for a line. Chatterbox sometimes keeps going after
+    a short line ("drie" became 30+ s of babble); anything longer counts as a failed try."""
+    return max(4.0, count_syllables(text, language) / 1.5 + 2.0)
+
+
+def is_runaway(result: SynthesisResult, text: str, language: str) -> bool:
+    return result.audio.size / result.sample_rate > runaway_limit(text, language)
+
+
 def synthesize_verified(
     engine: TTSEngine,
     verifier: Verifier | None,
@@ -130,28 +144,35 @@ def synthesize_verified(
     verify_settings: VerifySettings,
     spoken: str | None = None,
 ) -> VerifiedResult:
-    """Generate, check with Whisper, and retry with a slightly lower temperature until the
-    words match or max_attempts is reached. Returns the attempt with the lowest error.
+    """Generate, check, and retry with a slightly lower temperature until the line is
+    right or max_attempts is reached. Returns the best attempt.
 
-    `spoken` is a respelling to generate from (e.g. "paas-eieren"); the check still
-    compares with `text`, the words the listener should hear.
+    A try fails when it runs away (far too long for the text, see runaway_limit) or,
+    with a verifier, when Whisper hears other words. Without a verifier only runaways
+    are retried. `spoken` is a respelling to generate from (e.g. "paas-eieren"); the
+    check still compares with `text`, the words the listener should hear.
     """
     say = spoken.strip() if spoken and spoken.strip() else text
-    if verifier is None:
-        result = synthesize_line(engine, character, language, say, line, text_settings)
-        return VerifiedResult(result, None, 1)
-    best: tuple[SynthesisResult, Verification] | None = None
+    best: tuple[float, SynthesisResult, Verification | None] | None = None
     attempts = 0
     for attempt in range(max(1, verify_settings.max_attempts)):
         attempts = attempt + 1
         # Lower temperature on retries: fewer invented words and repetitions.
         tries_line = replace(line, temperature=max(0.3, line.temperature - 0.15 * attempt))
         result = synthesize_line(engine, character, language, say, tries_line, text_settings)
-        check = verify_audio(verifier, result.audio, result.sample_rate, language, text,
-                             verify_settings)  # fmt: skip
-        if best is None or check.wer < best[1].wer:
-            best = (result, check)
-        if check.passed:
+        runaway = is_runaway(result, say, language)
+        check = None
+        if verifier is not None:
+            check = verify_audio(verifier, result.audio, result.sample_rate, language, text,
+                                 verify_settings)  # fmt: skip
+            if runaway:
+                check = replace(check, passed=False)
+        # Rank: runaways last (shortest first among them), then by word error rate.
+        seconds = result.audio.size / result.sample_rate
+        score = (1000.0 + seconds) if runaway else (check.wer if check else 0.0)
+        if best is None or score < best[0]:
+            best = (score, result, check)
+        if not runaway and (check is None or check.passed):
             break
     assert best is not None
-    return VerifiedResult(best[0], best[1], attempts)
+    return VerifiedResult(best[1], best[2], attempts, runaway=best[0] >= 1000.0)
