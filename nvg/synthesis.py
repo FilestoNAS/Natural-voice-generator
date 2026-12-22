@@ -128,11 +128,17 @@ def synthesize_verified(
     line: LineSettings,
     text_settings: TextSettings,
     verify_settings: VerifySettings,
+    spoken: str | None = None,
 ) -> VerifiedResult:
     """Generate, check with Whisper, and retry with a slightly lower temperature until the
-    words match or max_attempts is reached. Returns the attempt with the lowest error."""
+    words match or max_attempts is reached. Returns the attempt with the lowest error.
+
+    `spoken` is a respelling to generate from (e.g. "paas-eieren"); the check still
+    compares with `text`, the words the listener should hear.
+    """
+    say = spoken.strip() if spoken and spoken.strip() else text
     if verifier is None:
-        result = synthesize_line(engine, character, language, text, line, text_settings)
+        result = synthesize_line(engine, character, language, say, line, text_settings)
         return VerifiedResult(result, None, 1)
     best: tuple[SynthesisResult, Verification] | None = None
     attempts = 0
@@ -140,7 +146,7 @@ def synthesize_verified(
         attempts = attempt + 1
         # Lower temperature on retries: fewer invented words and repetitions.
         tries_line = replace(line, temperature=max(0.3, line.temperature - 0.15 * attempt))
-        result = synthesize_line(engine, character, language, text, tries_line, text_settings)
+        result = synthesize_line(engine, character, language, say, tries_line, text_settings)
         check = verify_audio(verifier, result.audio, result.sample_rate, language, text,
                              verify_settings)  # fmt: skip
         if best is None or check.wer < best[1].wer:

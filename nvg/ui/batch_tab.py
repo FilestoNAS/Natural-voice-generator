@@ -11,9 +11,19 @@ import gradio as gr
 import pandas as pd
 
 from nvg.audio_export import FFmpegError
-from nvg.batch import BatchPlan, build_zip, copy_results, plan_batch, run_batch
+from nvg.batch import (
+    BatchPlan,
+    Take,
+    accept_take,
+    build_zip,
+    copy_results,
+    make_take,
+    plan_batch,
+    run_batch,
+)
 from nvg.export_folder import ExportFolderError, resolve_export_folder, show_in_folder
 from nvg.sheet_io import SUPPORTED_EXTENSIONS, SheetError
+from nvg.synthesis import SynthesisError
 from nvg.ui import html
 from nvg.ui.context import AppContext
 from nvg.ui.folder import FolderPicker, folder_picker
@@ -161,6 +171,33 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                     )
                 sel_audio = gr.Audio(label="Listen", interactive=False, buttons=[])
                 sel_path = gr.State("")
+                sel_row = gr.State(None)  # sheet row number of the selected line
+            with gr.Accordion("🛠 Fix pronunciation of the selected line", open=False):
+                gr.Markdown(
+                    "Wrong word? Write it **the way it should sound** (for example "
+                    "*paas-ei-jeren*), or **say the line yourself**: the app keeps your "
+                    "pronunciation and timing and turns it into the character's voice. "
+                    "Pick your external mic in the microphone list of the recorder."
+                )
+                fix_spoken = gr.Textbox(
+                    label="Spoken as (how it must sound)",
+                    placeholder="Select a line first, then change the words that sound wrong",
+                    lines=1,
+                )
+                fix_mic = gr.Audio(
+                    label="Or say it yourself (record or upload)",
+                    sources=["microphone", "upload"],
+                    type="filepath",
+                )
+                with gr.Row():
+                    take_text_btn = gr.Button("🔤 New take from text", interactive=False)
+                    take_mic_btn = gr.Button("🎙 New take from my recording", interactive=False)
+                take_audio = gr.Audio(label="New take", interactive=False, buttons=[])
+                take_info = gr.HTML("")
+                with gr.Row():
+                    accept_btn = gr.Button("✓ Use this take", variant="primary", interactive=False)
+                    retry_btn = gr.Button("↻ Try again", interactive=False)
+                take_state = gr.State(None)  # {"take": Take, "mode": "text"|"mic"}
 
     def load(path: str | None, fmt: str, ch: str):
         return load_sheet(ctx, path, fmt, ch)
@@ -214,8 +251,46 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
     table.select(
         on_select,
         [source, folder.textbox, *choice],
-        [sel_id, sel_file, sel_audio, show_btn, sel_path],
+        [sel_id, sel_file, sel_audio, show_btn, sel_path, sel_row, fix_spoken],
         show_progress="hidden",
+        concurrency_limit=None,
+    ).then(
+        lambda row: clear_take(ctx, row),
+        sel_row,
+        [take_audio, take_info, accept_btn, retry_btn, take_state, take_text_btn, take_mic_btn],
+        show_progress="hidden",
+        concurrency_limit=None,
+    )
+
+    take_outputs = [take_audio, take_info, accept_btn, retry_btn, take_state]
+
+    def take_from_text(path, fmt, ch, row, spoken):
+        return new_take(ctx, path, fmt, ch, row, spoken=spoken)
+
+    def take_from_mic(path, fmt, ch, row, recording):
+        return new_take(ctx, path, fmt, ch, row, recording=recording, mode="mic")
+
+    def again(path, fmt, ch, row, spoken, recording, state):
+        mode = (state or {}).get("mode", "text")
+        if mode == "mic":
+            return new_take(ctx, path, fmt, ch, row, recording=recording, mode="mic")
+        return new_take(ctx, path, fmt, ch, row, spoken=spoken)
+
+    engine_job = {"concurrency_limit": 1, "concurrency_id": "engine"}
+    take_text_btn.click(
+        take_from_text, [source, *choice, sel_row, fix_spoken], take_outputs, **engine_job
+    )
+    take_mic_btn.click(
+        take_from_mic, [source, *choice, sel_row, fix_mic], take_outputs, **engine_job
+    )
+    retry_btn.click(
+        again, [source, *choice, sel_row, fix_spoken, fix_mic, take_state], take_outputs,
+        **engine_job,
+    )  # fmt: skip
+    accept_btn.click(
+        lambda path, fmt, ch, row, state, text: use_take(ctx, path, fmt, ch, row, state, text),
+        [source, *choice, sel_row, take_state, folder.textbox],
+        [table, sel_audio, sel_file, sel_path, *take_outputs],
         concurrency_limit=None,
     )
     show_btn.click(open_in_folder, sel_path, None, concurrency_limit=None)
@@ -418,7 +493,7 @@ def select_row(
     evt: gr.SelectData,
 ) -> list:
     """Table click: show the line's ID, file name and audio, and where to find it."""
-    empty = ["", "", None, gr.update(interactive=False), ""]
+    empty = ["", "", None, gr.update(interactive=False), "", None, ""]
     if not path or evt is None or not evt.row_value:
         return empty
     plan = _plan(ctx, path, fmt, ch)
@@ -435,12 +510,113 @@ def select_row(
     # Prefer the copy in the export folder: that's the folder the user looks in.
     in_folder = folder / audio.name if folder is not None else None
     where = in_folder if in_folder is not None and in_folder.exists() else audio
+    spoken = str(plan.frame.at[row.index, "spoken_as"] or "").strip()
     return [
         row.id,
         audio.name,
         str(found) if found else None,
         gr.update(interactive=True),
         str(where),
+        row.row,
+        spoken or row.text,
+    ]
+
+
+def _find_row(plan: BatchPlan, row_number):
+    return next((r for r in plan.rows if str(r.row) == str(row_number)), None)
+
+
+def clear_take(ctx: AppContext, row_number) -> list:
+    """A new line was selected: forget the previous take; enable the take buttons."""
+    can = row_number is not None
+    can_mic = can and bool(getattr(ctx.engine, "supports_conversion", False))
+    return [
+        None,
+        "",
+        gr.update(interactive=False),
+        gr.update(interactive=False),
+        None,
+        gr.update(interactive=can),
+        gr.update(interactive=can_mic),
+    ]
+
+
+def new_take(
+    ctx: AppContext,
+    path: str | None,
+    fmt: str,
+    ch: str,
+    row_number,
+    spoken: str = "",
+    recording: str | None = None,
+    mode: str = "text",
+) -> list:
+    """Make one new take for the selected line (nothing is replaced yet).
+
+    mode "text": generate from `spoken`; mode "mic": convert `recording` into the voice."""
+    nothing = [None, "", gr.update(interactive=False), gr.update(interactive=False), None]
+    if not path or row_number is None:
+        gr.Warning("Click a line in the table first.")
+        return nothing
+    plan = _plan(ctx, path, fmt, ch)
+    row = _find_row(plan, row_number)
+    if row is None or row.error or row.skip:
+        gr.Warning(f"This line can't be generated: {row.error or row.skip if row else 'missing'}")
+        return nothing
+    if mode == "text" and not (spoken or "").strip():
+        gr.Warning("Write how the line must sound in “Spoken as” first.")
+        return nothing
+    if mode == "mic" and not recording:
+        gr.Warning("Record or upload your version of the line first.")
+        return nothing
+    try:
+        take = make_take(
+            plan,
+            row,
+            ctx.engine,
+            ctx.settings,
+            spoken="" if mode == "mic" else spoken,
+            recording=Path(recording) if mode == "mic" else None,
+            verifier=ctx.verifier,
+        )
+    except (SynthesisError, FFmpegError, OSError, RuntimeError) as exc:
+        gr.Warning(f"Could not make a new take: {exc}")
+        return nothing
+    return [
+        str(take.path),
+        html.take_result(take.how, take.heard, take.passed, row.text),
+        gr.update(interactive=True),
+        gr.update(interactive=True),
+        {"take": take, "mode": mode},
+    ]
+
+
+def use_take(
+    ctx: AppContext, path: str | None, fmt: str, ch: str, row_number, state, folder_text: str
+) -> list:
+    """✓ Use this take: replace the line's audio, mark it fixed in the sheet, refresh."""
+    if not path or not state or row_number is None:
+        return [gr.update()] * 4 + [gr.update()] * 5
+    plan = _plan(ctx, path, fmt, ch)
+    row = _find_row(plan, row_number)
+    take: Take = state["take"]
+    try:
+        folder = resolve_export_folder(folder_text)
+    except ExportFolderError:
+        folder = None
+    dst = accept_take(plan, row, take, export_folder=folder)
+    where = folder / dst.name if folder is not None else dst
+    gr.Info(f"Saved: {dst.name}" + (f" (also in {folder})" if folder else ""))
+    return [
+        plan_table(plan),
+        str(dst),
+        dst.name,
+        str(where),
+        None,
+        '<div class="nvg-verify ok"><b>✓ Saved.</b><span>The sheet says “fixed”.</span></div>',
+        gr.update(interactive=False),
+        gr.update(interactive=False),
+        None,
     ]
 
 
