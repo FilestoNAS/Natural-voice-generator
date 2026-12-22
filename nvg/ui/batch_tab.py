@@ -138,7 +138,7 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                 wrap=True,
                 visible=False,
                 max_height=520,
-                column_widths=["4%", "8%", "10%", "6%", "28%", "5%", "6%", "7%", "10%", "16%"],
+                column_widths=["4%", "15%", "9%", "5%", "24%", "5%", "6%", "7%", "10%", "15%"],
             )
             with gr.Group(elem_id="batch-selected"):
                 with gr.Row(equal_height=True):
