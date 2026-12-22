@@ -7,6 +7,7 @@
   "cfg_weight": 0.3,
   "pace": 1.0,
   "temperature": 0.8,
+  "max_rate": 4.5,
   "description": "Bright, bouncy cartoon fox",
   "tags": ["cute", "high-pitched"]
 }

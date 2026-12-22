@@ -19,6 +19,7 @@ RANGES: dict[str, tuple[float, float, float]] = {
     "cfg_weight": (0.0, 1.0, 0.5),
     "pace": (0.7, 1.3, 1.0),
     "temperature": (0.05, 2.0, 0.8),
+    "max_rate": (3.0, 10.0, 4.5),  # syllables per second; 10 = no limit
 }
 
 MIN_REFERENCE_SECONDS = 3.0
@@ -42,6 +43,7 @@ class Character:
     cfg_weight: float = 0.5
     pace: float = 1.0
     temperature: float = 0.8
+    max_rate: float = 4.5
     description: str = ""
     tags: list[str] = field(default_factory=list)
     reference_seconds: float | None = None
@@ -259,6 +261,7 @@ def create_character(
             "cfg_weight": 0.5,
             "pace": 1.0,
             "temperature": 0.8,
+            "max_rate": RANGES["max_rate"][2],
             "description": description.strip(),
             "tags": [],
         }
@@ -272,7 +275,7 @@ def create_character(
 
 
 def save_profile_settings(character: Character, **values: float) -> None:
-    """Write tuned exaggeration/cfg_weight/pace/temperature back to profile.json."""
+    """Write tuned settings (exaggeration, cfg_weight, pace, ...) back to profile.json."""
     path = character.folder / "profile.json"
     data = json.loads(path.read_text(encoding="utf-8-sig"))
     for key, value in values.items():

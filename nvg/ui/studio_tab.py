@@ -17,6 +17,7 @@ from nvg.batch import safe_filename
 from nvg.emotions import EMOTION_PRESETS, resolve_line_settings
 from nvg.export_folder import ExportFolderError, copy_into, resolve_export_folder
 from nvg.languages import SUPPORTED_LANGUAGES
+from nvg.pacing import line_pace
 from nvg.synthesis import SynthesisError, synthesize_verified
 from nvg.ui import html
 from nvg.ui.context import AppContext
@@ -76,13 +77,14 @@ def _slider_updates(ctx: AppContext, char_id: str | None, emotion: str, language
     c = ctx.bank.characters.get(char_id or "")
     style = ctx.engine.supports_style_controls
     if c is None:
-        return [gr.update(), gr.update(), gr.update(), gr.update()]
+        return [gr.update()] * 5
     base = resolve_line_settings(c, c.native_language, emotion)  # values before accent guard
     return [
         gr.update(value=round(base.exaggeration, 2), interactive=style),
         gr.update(value=round(base.cfg_weight, 2), interactive=style),
         gr.update(value=round(base.pace, 2)),
         gr.update(value=round(base.temperature, 2)),
+        gr.update(value=round(c.max_rate, 1)),
     ]
 
 
@@ -188,6 +190,13 @@ def build_studio_tab(
                     label="Pace",
                     info="Speeds up or slows down without changing pitch",
                 )
+                max_rate = gr.Slider(
+                    *RANGES["max_rate"][:2],
+                    value=RANGES["max_rate"][2],
+                    step=0.1,
+                    label="Max speaking speed (syllables per second)",
+                    info="Lines spoken faster than this are slowed down. 10 = no limit",
+                )
                 temperature = gr.Slider(
                     *RANGES["temperature"][:2],
                     value=0.8,
@@ -238,7 +247,7 @@ def build_studio_tab(
                 export_btn = gr.Button("⬇️ Export file", variant="secondary")
                 export_file = gr.File(label="Download", visible=False)
 
-    sliders = [exaggeration, cfg_weight, pace, temperature]
+    sliders = [exaggeration, cfg_weight, pace, temperature, max_rate]
 
     # ---------------- handlers ----------------
     def refresh_grid(cat: str, query: str, current: str | None):
@@ -278,13 +287,19 @@ def build_studio_tab(
             return SAMPLE_LINES[lang]
         return gr.update()
 
-    def generate(char_id, lang, emo, line_text, exag, cfg, pace_v, temp, check_on):
+    def generate(char_id, lang, emo, line_text, exag, cfg, pace_v, temp, rate, check_on):
         c = ctx.bank.characters.get(char_id or "")
         if c is None:
             raise gr.Error("Pick a voice first.")
         if not (line_text or "").strip():
             raise gr.Error("Type a line for the character to say.")
-        overrides = {"exaggeration": exag, "cfg_weight": cfg, "pace": pace_v, "temperature": temp}
+        overrides = {
+            "exaggeration": exag,
+            "cfg_weight": cfg,
+            "pace": pace_v,
+            "temperature": temp,
+            "max_rate": rate,
+        }
         line = resolve_line_settings(c, lang, emo, overrides)
         started = time.perf_counter()
         try:
@@ -298,10 +313,13 @@ def build_studio_tab(
             raise gr.Error(f"Could not generate: {exc}") from exc
         finally:
             ctx.engine.clear_cache()
+        pace_out = line_pace(
+            result.audio, result.sample_rate, line_text, lang, line.pace, line.max_rate
+        )
         state = {
             "audio": result.audio,
             "sr": result.sample_rate,
-            "pace": line.pace,
+            "pace": pace_out,
             "name": f"{c.id}_{lang}",
         }
         seconds = time.perf_counter() - started
@@ -313,7 +331,7 @@ def build_studio_tab(
                     result.audio,
                     result.sample_rate,
                     preview_dir / uuid.uuid4().hex[:12],
-                    ExportOptions("wav", "mono", line.pace),
+                    ExportOptions("wav", "mono", pace_out),
                     ctx.settings.audio,
                     ffmpeg=ctx.ffmpeg,
                 )
@@ -322,7 +340,8 @@ def build_studio_tab(
                 pass
         duration = result.audio.size / result.sample_rate
         tries = f" ({verified.attempts} tries)" if verified.attempts > 1 else ""
-        gr.Info(f"Generated {duration:.1f}s of audio in {seconds:.1f}s{tries}")
+        slowed = f" · slowed to {pace_out / line.pace:.0%} speed" if pace_out < line.pace else ""
+        gr.Info(f"Generated {duration:.1f}s of audio in {seconds:.1f}s{tries}{slowed}")
         heard = verified.verification.heard if verified.verification else ""
         return (
             audio_out,
@@ -361,11 +380,13 @@ def build_studio_tab(
             gr.Info(f"Saved to {saved}")
         return gr.update(value=str(path), visible=True)
 
-    def save_defaults(char_id, exag, cfg, pace_v, temp):
+    def save_defaults(char_id, exag, cfg, pace_v, temp, rate):
         c = ctx.bank.characters.get(char_id or "")
         if c is None:
             raise gr.Error("Pick a voice first.")
-        save_profile_settings(c, exaggeration=exag, cfg_weight=cfg, pace=pace_v, temperature=temp)
+        save_profile_settings(
+            c, exaggeration=exag, cfg_weight=cfg, pace=pace_v, temperature=temp, max_rate=rate
+        )
         ctx.reload()
         gr.Info(f"Saved as defaults for {c.display_name}")
 

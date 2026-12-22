@@ -47,6 +47,7 @@ the same PR when behavior changes.
 | `nvg/synthesis.py` | One line → audio: chunking, `ENGINE_LOCK`, OOM retry; `synthesize_verified()` retries until Whisper hears the right words |
 | `nvg/verify.py` | Whisper pronunciation check: `judge()` (WER; ≤3 words must match exactly), `WhisperVerifier`, `FakeVerifier` |
 | `nvg/text.py` | Cleaning and sentence chunking |
+| `nvg/pacing.py` | Speaking speed (syllables/s) and auto slow-down to the voice's `max_rate` |
 | `nvg/audio_export.py` | FFmpeg loudnorm/resample/channels/format/tempo |
 | `nvg/sheet_io.py` | Read xlsx/xlsm/xls/csv/ods; atomic progress writes |
 | `nvg/batch.py` | Row loop with skip/resume and per-row status; `copy_results()` to the export folder |

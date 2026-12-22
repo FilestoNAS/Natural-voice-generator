@@ -27,6 +27,7 @@ from nvg.emotions import normalize_emotion, resolve_line_settings
 from nvg.engines.base import TTSEngine
 from nvg.export_folder import copy_into
 from nvg.languages import LanguageError, normalize_language
+from nvg.pacing import line_pace
 from nvg.settings import Settings
 from nvg.sheet_io import output_suffix, read_sheet, write_progress
 from nvg.synthesis import SynthesisError, synthesize_verified, verify_audio
@@ -138,8 +139,13 @@ def plan_batch(
     bank: VoiceBank,
     settings: Settings,
     supported_languages: frozenset[str] = frozenset({"nl", "fr", "en"}),
+    fmt: str | None = None,
+    channels: str | None = None,
 ) -> BatchPlan:
-    """Read and validate the sheet. Resumes statuses from an earlier run of the same file."""
+    """Read and validate the sheet. Resumes statuses from an earlier run of the same file.
+
+    `fmt` / `channels` override the sheet's format / channels columns for every row.
+    """
     source = Path(source)
     frame = read_sheet(source)
     job_dir = job_dir_for(source, settings.output_dir)
@@ -155,6 +161,10 @@ def plan_batch(
     rows: list[PlannedRow] = []
     seen: dict[str, int] = {}
     for index, record in frame.iterrows():
+        if fmt:
+            record["format"] = fmt
+        if channels:
+            record["channels"] = channels
         rows.append(_plan_row(int(index), record, bank, supported_languages, seen))
     return BatchPlan(source, job_dir, progress_path, frame, rows)
 
@@ -321,11 +331,14 @@ def _process_row(
             settings.verify,
         )  # fmt: skip
         result = verified.result
+        pace = line_pace(
+            result.audio, result.sample_rate, row.text, row.language, line.pace, line.max_rate
+        )
         export(
             result.audio,
             result.sample_rate,
             plan.audio_path(row),
-            ExportOptions(fmt=row.fmt, channels=row.channels, pace=line.pace),
+            ExportOptions(fmt=row.fmt, channels=row.channels, pace=pace),
             settings.audio,
             ffmpeg=ffmpeg,
         )

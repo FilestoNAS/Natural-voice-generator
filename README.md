@@ -18,6 +18,9 @@ your own PC; nothing is sent online.
   click *Generate voice*. Use *Fine-tune* for expressiveness, guidance, pace and
   variation, and *Save as voice defaults* to keep settings you like. Export to WAV, MP3
   or OGG in mono or stereo.
+- **Speaking speed:** lines spoken faster than the voice's *Max speaking speed*
+  (Fine-tune, syllables per second) are slowed down automatically, without changing
+  the pitch. Set it to 10 to turn it off.
 - **Export folder:** in both tabs, type a folder path or click *Browse…* to pick or
   create one. Exported files are saved there too (missing folders are created).
   Leave it empty to only download.
@@ -25,7 +28,7 @@ your own PC; nothing is sent online.
   language, and upload or record 5–10 seconds of clean speech.
 - **Manage voice:** select a voice and open *Manage voice* to move it to another
   category or delete it (deleted voices are kept in `voices/_deleted/`).
-- **Excel Batch:** drop an `.xlsx`, `.xlsm`, `.xls`, `.csv` or `.ods` file with columns
+- **Excel Batch:** pick *Format* and *Channels* (or keep *From sheet*), drop an `.xlsx`, `.xlsm`, `.xls`, `.csv` or `.ods` file with columns
   `id, character, language, text` (optional: `format, channels, emotion`). Check the
   summary, click *Start*, then download the zip and the updated sheet. Running the same
   file again continues where it stopped. `python create_sample_excel.py` makes a
