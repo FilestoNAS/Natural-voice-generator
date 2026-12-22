@@ -16,6 +16,7 @@ from nvg.batch import (
     BatchPlan,
     Take,
     accept_take,
+    approve_line,
     build_zip,
     copy_results,
     flagged_rows,
@@ -44,6 +45,8 @@ TABLE_COLUMNS = [
     "check",
 ]
 _STOP_EVENTS: dict[str, threading.Event] = {}
+# Default "Variation" (temperature) for text takes: steadier than the usual 0.8.
+TAKE_VARIATION = 0.5
 
 
 def plan_table(plan: BatchPlan, live: dict[int, str] | None = None):
@@ -176,6 +179,7 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                 sel_row = gr.State(None)  # sheet row number of the selected line
             with gr.Row():
                 flag_btn = gr.Button("⚑ Fix all flagged lines, one by one", variant="primary")
+                keep_btn = gr.Button("✓ Sounds OK, keep this line")
                 skip_btn = gr.Button("⏭ Skip to next flagged line", interactive=False)
             queue = gr.State(None)  # {"rows": [row numbers], "pos": index}
             with gr.Accordion("🛠 Fix pronunciation of the selected line", open=False) as fix_panel:
@@ -216,6 +220,14 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                     label="Or write how it must sound (Spoken as)",
                     placeholder="Select a line first, then change the words that sound wrong",
                     lines=1,
+                )
+                take_var = gr.Slider(
+                    0.1,
+                    1.0,
+                    value=TAKE_VARIATION,
+                    step=0.05,
+                    label="Variation for text takes (lower = steadier voice, closer to the "
+                    "reference; the batch uses the voice's own setting)",
                 )
                 with gr.Row():
                     take_mic_btn = gr.Button("🎙 New take from my recording", interactive=False)
@@ -292,27 +304,27 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
 
     take_outputs = [take_audio, take_info, accept_btn, retry_btn, take_state]
 
-    def take_from_text(path, fmt, ch, row, spoken):
-        return new_take(ctx, path, fmt, ch, row, spoken=spoken)
+    def take_from_text(path, fmt, ch, row, spoken, variation):
+        return new_take(ctx, path, fmt, ch, row, spoken=spoken, temperature=variation)
 
     def take_from_mic(path, fmt, ch, row, recording):
         return new_take(ctx, path, fmt, ch, row, recording=recording, mode="mic")
 
-    def again(path, fmt, ch, row, spoken, recording, state):
+    def again(path, fmt, ch, row, spoken, recording, state, variation):
         mode = (state or {}).get("mode", "text")
         if mode == "mic":
             return new_take(ctx, path, fmt, ch, row, recording=recording, mode="mic")
-        return new_take(ctx, path, fmt, ch, row, spoken=spoken)
+        return new_take(ctx, path, fmt, ch, row, spoken=spoken, temperature=variation)
 
     engine_job = {"concurrency_limit": 1, "concurrency_id": "engine"}
     take_text_btn.click(
-        take_from_text, [source, *choice, sel_row, fix_spoken], take_outputs, **engine_job
+        take_from_text, [source, *choice, sel_row, fix_spoken, take_var], take_outputs, **engine_job
     )
     take_mic_btn.click(
         take_from_mic, [source, *choice, sel_row, fix_mic], take_outputs, **engine_job
     )
     retry_btn.click(
-        again, [source, *choice, sel_row, fix_spoken, fix_mic, take_state], take_outputs,
+        again, [source, *choice, sel_row, fix_spoken, fix_mic, take_state, take_var], take_outputs,
         **engine_job,
     )  # fmt: skip
     # The browser recorder only lists microphones after the site may use them.
@@ -386,6 +398,15 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
     def next_after_accept(q, row):
         # Only move on when the accepted line is the one the queue was on.
         return advance(q) if q and str(queue_row(q)) == str(row) else gr.update()
+
+    keep_btn.click(
+        lambda path, fmt, ch, row: keep_line(ctx, path, fmt, ch, row),
+        [source, *choice, sel_row],
+        [table, take_info],
+        concurrency_limit=None,
+    ).then(next_after_accept, [queue, sel_row], queue, concurrency_limit=None).then(
+        *show, concurrency_limit=None
+    )
 
     accept_btn.click(
         lambda path, fmt, ch, row, state, text: use_take(ctx, path, fmt, ch, row, state, text),
@@ -663,6 +684,7 @@ def new_take(
     spoken: str = "",
     recording: str | None = None,
     mode: str = "text",
+    temperature: float | None = None,
 ) -> list:
     """Make one new take for the selected line (nothing is replaced yet).
 
@@ -691,6 +713,7 @@ def new_take(
             spoken="" if mode == "mic" else spoken,
             recording=Path(recording) if mode == "mic" else None,
             verifier=ctx.verifier,
+            temperature=temperature,
         )
     except (SynthesisError, FFmpegError, OSError, RuntimeError) as exc:
         gr.Warning(f"Could not make a new take: {exc}")
@@ -854,3 +877,22 @@ def stop_pc_recording(ctx: AppContext) -> list:
         gr.Warning(f"Recording failed: {exc}")
         return [gr.update(), *buttons, "", False]
     return [str(path), *buttons, "", True]
+
+
+def keep_line(ctx: AppContext, path: str | None, fmt: str, ch: str, row_number) -> list:
+    """✓ Sounds OK: the user approves the line as it is (check 'ok: approved by you')."""
+    if not path or row_number is None:
+        gr.Warning("Click a line in the table first (or ⚑ Fix all flagged lines).")
+        return [gr.update(), gr.update()]
+    plan = _plan(ctx, path, fmt, ch)
+    row = _find_row(plan, row_number)
+    try:
+        approve_line(plan, row)
+    except SynthesisError as exc:
+        gr.Warning(str(exc))
+        return [gr.update(), gr.update()]
+    return [
+        plan_table(plan),
+        '<div class="nvg-verify ok"><b>✓ Kept as it is.</b><span>The sheet says '
+        "“ok: approved by you”.</span></div>",
+    ]

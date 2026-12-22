@@ -286,7 +286,10 @@ changes until **✓ Use this take** (`batch.accept_take()`): it replaces the lin
 file (and the export-folder copy), sets status `done`, check `fixed: spoken as` or
 `fixed: own recording`, and saves `spoken_as`. **↻ Try again** makes another take
 the same way. Recordings are decoded by FFmpeg to 16 kHz mono and must be 0.3–30 s.
-A microphone recording makes a take as soon as it stops.
+A microphone recording makes a take as soon as it stops. Text takes use the panel's
+*Variation* slider as temperature (default 0.5, steadier than the voice's usual 0.8:
+measured on the owner's PC, takes at 0.8 were NONA's voice but sounded different each
+time, mostly on very short lines).
 
 **Microphone on this PC** (`nvg/mic.py`): because the app runs on the user's own PC
 it can also record straight from the PC's inputs with `sounddevice` (PortAudio), so
@@ -308,7 +311,9 @@ it is found, played, flagged and fixed in place (`_use_rendered_format`).
 **⚑ Fix all flagged lines, one by one** (above the panel) queues every line whose
 `check` is `listen: …` and whose file exists (`batch.flagged_rows()`), opens the panel
 on the first, and shows "Flagged line X of N", the text to say and what Whisper heard.
-✓ Use this take saves and moves to the next line; ⏭ Skip moves on without saving.
+✓ Use this take saves and moves to the next line; **✓ Sounds OK, keep this line**
+keeps the original (check `ok: approved by you`, no longer flagged) and moves on;
+⏭ Skip moves on without saving.
 Clicking another line in the table doesn't break the queue: it only advances when the
 accepted line is the queued one.
 
