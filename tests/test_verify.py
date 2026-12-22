@@ -111,3 +111,28 @@ def test_recheck_without_verifier_skips_done_rows(sheet, bank, settings, engine)
         "already done",
         "already done",
     ]
+
+
+def test_whisper_uses_long_form_for_audio_over_30_seconds(monkeypatch):
+    import contextlib
+    import sys
+    import types
+
+    import numpy as np
+
+    stub = types.SimpleNamespace(inference_mode=contextlib.nullcontext)
+    monkeypatch.setitem(sys.modules, "torch", stub)  # no GPU stack in tests
+
+    from nvg.verify import WHISPER_SR, WhisperVerifier
+
+    calls = []
+
+    def fake_pipe(inputs, generate_kwargs, **kwargs):
+        calls.append(kwargs)
+        return {"text": " hallo "}
+
+    v = WhisperVerifier()
+    v._pipe = fake_pipe
+    assert v.transcribe(np.zeros(5 * WHISPER_SR, np.float32), WHISPER_SR, "nl") == "hallo"
+    v.transcribe(np.zeros(31 * WHISPER_SR, np.float32), WHISPER_SR, "nl")
+    assert calls == [{}, {"return_timestamps": True}]
