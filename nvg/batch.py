@@ -377,6 +377,16 @@ def _process_row(
     return DONE
 
 
+def flagged_rows(plan: BatchPlan) -> list[PlannedRow]:
+    """Lines Whisper flagged ('listen: best of N') whose audio exists, in sheet order."""
+    out = []
+    for row in plan.rows:
+        check = str(plan.frame.at[row.index, "check"] or "")
+        if check.startswith("listen") and plan.audio_path(row).exists():
+            out.append(row)
+    return out
+
+
 @dataclass
 class Take:
     """A new try for one line, made by hand to fix its pronunciation."""

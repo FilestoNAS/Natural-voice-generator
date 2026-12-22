@@ -97,3 +97,11 @@ def test_clip_length_hint(tmp_path):
     wav = tmp_path / "clip.wav"
     write_wav(wav, seconds=4.0)
     assert abs(clip_seconds(wav) - 4.0) < 0.05
+
+
+def test_flagged_queue_header():
+    from nvg.ui import html
+
+    line = html.queue_line(2, 5, "nl_010", "Bij welk feest zoek je paaseieren?", "Pasajeren")
+    assert "Flagged line 2 of 5" in line and "paaseieren" in line and "Pasajeren" in line
+    assert "All 5 flagged lines" in html.queue_done(5)

@@ -36,6 +36,7 @@ your own PC; nothing is sent online.
   Wrong pronunciation? Open *Fix pronunciation*, write the line the way it must sound
   (e.g. `paas-ei-jeren`) or record it yourself with your mic, then *✓ Use this take*
   or *↻ Try again*. A `spoken_as` column in the sheet does the same for a whole run.
+  *⚑ Fix all flagged lines, one by one* walks through every line Whisper flagged.
   `python create_sample_excel.py` makes a
   sample sheet.
 

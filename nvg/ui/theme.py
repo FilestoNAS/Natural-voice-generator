@@ -145,6 +145,10 @@ footer { display: none !important; }
 
 /* ---------- generate button ---------- */
 #generate-btn { min-height: 54px; font-size: 1.05rem; font-weight: 700; }
+.nvg-queue { border: 1px solid var(--color-accent); border-radius: 10px;
+  padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
+.nvg-queue.done { border-color: #16a34a; }
+.nvg-queue span, .nvg-queue small { color: var(--body-text-color-subdued); }
 .nvg-clip { font-size: .85rem; padding: 6px 10px; border-radius: 8px; }
 .nvg-clip.ok { color: #047857; background: rgba(16,185,129,.10); }
 .nvg-clip.warn { color: #b45309; background: rgba(245,158,11,.12); }
