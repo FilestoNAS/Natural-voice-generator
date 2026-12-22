@@ -185,7 +185,24 @@ def plan_batch(
         if channels:
             record["channels"] = channels
         rows.append(_plan_row(int(index), record, bank, supported_languages, seen))
-    return BatchPlan(source, job_dir, progress_path, frame, rows)
+    plan = BatchPlan(source, job_dir, progress_path, frame, rows)
+    if not fmt:
+        _use_rendered_format(plan)
+    return plan
+
+
+def _use_rendered_format(plan: BatchPlan) -> None:
+    """With "From sheet", a line rendered earlier with a Format override (e.g. OGG while
+    the sheet says mp3) keeps the format of its existing file, as recorded in the
+    progress sheet's `file` column, so it is found, played and fixed in place."""
+    for row in plan.rows:
+        name = str(plan.frame.at[row.index, "file"] or "").strip()
+        rendered = Path(name)
+        ext = rendered.suffix.lower().lstrip(".")
+        if rendered.stem != row.file_stem or ext == row.fmt or ext not in ("wav", "mp3", "ogg"):
+            continue
+        if (plan.audio_dir / name).exists() and not plan.audio_path(row).exists():
+            row.fmt = ext
 
 
 def _plan_row(

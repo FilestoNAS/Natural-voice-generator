@@ -211,3 +211,19 @@ def test_flagged_rows_are_lines_whisper_could_not_confirm(sheet, bank, settings,
     write_progress(plan.frame, plan.progress_path)
     again = plan_batch(sheet, bank, settings)
     assert [r.row for r in flagged_rows(again)] == [2]
+
+
+def test_from_sheet_finds_lines_rendered_in_another_format(sheet, bank, settings, engine):
+    from nvg.batch import flagged_rows
+    from nvg.sheet_io import write_progress
+
+    plan = plan_batch(sheet, bank, settings, fmt="ogg")
+    list(run_batch(plan, engine, settings, export=fake_export))
+    plan.frame.loc[0, "check"] = "listen: best of 4"
+    write_progress(plan.frame, plan.progress_path)
+
+    again = plan_batch(sheet, bank, settings)  # "From sheet": the sheet says wav/mp3
+    first = again.rows[0]
+    assert first.fmt == "ogg" and again.audio_path(first).name == "en_001_tim_nl.ogg"
+    assert again.is_done(first)
+    assert [r.row for r in flagged_rows(again)] == [2]

@@ -297,6 +297,13 @@ DirectSound; WDM-KS and the "Sound Mapper" entries are skipped), default first.
 WAV in `output/_recordings/` and makes the take. Without sounddevice or inputs the
 dropdown says so and only the browser recorder is used. `start_windows.bat` installs
 sounddevice when it is missing; `check_setup.py` lists the microphones.
+The browser recorder hides microphones until the site has permission ("No microphone
+found"); *🎤 Allow microphone access* asks for it with `getUserMedia`, releases it and
+reloads the page.
+
+With *Format = From sheet*, a line already rendered in another format (the progress
+sheet's `file` column, e.g. `.ogg` while the sheet says `mp3`) keeps that format, so
+it is found, played, flagged and fixed in place (`_use_rendered_format`).
 
 **⚑ Fix all flagged lines, one by one** (above the panel) queues every line whose
 `check` is `listen: …` and whose file exists (`batch.flagged_rows()`), opens the panel

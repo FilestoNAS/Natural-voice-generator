@@ -191,6 +191,10 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                     sources=["microphone", "upload"],
                     type="filepath",
                 )
+                allow_mic = gr.Button(
+                    "🎤 Browser says “No microphone found”? Allow microphone access (reloads)",
+                    size="sm",
+                )
                 devices = mic.list_inputs()
                 with gr.Row(equal_height=True):
                     pc_mic = gr.Dropdown(
@@ -311,6 +315,9 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
         again, [source, *choice, sel_row, fix_spoken, fix_mic, take_state], take_outputs,
         **engine_job,
     )  # fmt: skip
+    # The browser recorder only lists microphones after the site may use them.
+    allow_mic.click(None, None, None, js=ALLOW_MIC_JS)
+
     # Record straight from a PC input (no browser permission needed).
     pc_rec.click(
         lambda device: start_pc_recording(device),
@@ -783,6 +790,21 @@ def queue_row(queue: dict | None):
 
 
 _RECORDER = mic.Recorder()
+
+# Ask the browser for microphone access once, release it, and reload so Gradio's
+# recorder lists the microphones (it hides devices until the site has permission).
+ALLOW_MIC_JS = """
+async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop());
+    location.reload();
+  } catch (e) {
+    alert("The browser blocked the microphone. Click the icon left of the address, " +
+          "set Microphone to Allow, and reload (F5). Or use a microphone of this PC below.");
+  }
+}
+"""
 
 
 def find_pc_mics() -> list:
