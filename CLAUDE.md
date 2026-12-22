@@ -110,6 +110,8 @@ python create_sample_excel.py
   fix, or `ok: approved by you` when the user keeps a flagged line) and `heard` columns, never in `status`.
 - `spoken_as` (optional column) is what the engine reads; `text` is what Whisper
   checks against and what names the file.
+- Bump `__version__` in `nvg/__init__.py` (and `pyproject.toml`) in every PR: minor =
+  PR number (PR 19 → 0.19.0). The header shows it with the git commit (`nvg/version.py`).
 - Type hints on public functions; dataclasses for settings and requests.
 - Tests use `FakeEngine` and `tmp_path`. FFmpeg tests are skipped with
   `pytest.mark.skipif` when `ffmpeg` isn't on PATH.
