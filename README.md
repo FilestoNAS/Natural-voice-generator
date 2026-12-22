@@ -18,6 +18,9 @@ your own PC; nothing is sent online.
   click *Generate voice*. Use *Fine-tune* for expressiveness, guidance, pace and
   variation, and *Save as voice defaults* to keep settings you like. Export to WAV, MP3
   or OGG in mono or stereo.
+- **Export folder:** in both tabs, type a folder path or click *Browse…* to pick or
+  create one. Exported files are saved there too (missing folders are created).
+  Leave it empty to only download.
 - **New voice:** in the Voice Studio, open *New voice*, give it a name, category and
   language, and upload or record 5–10 seconds of clean speech.
 - **Manage voice:** select a voice and open *Manage voice* to move it to another

@@ -11,10 +11,12 @@ import gradio as gr
 import pandas as pd
 
 from nvg.audio_export import FFmpegError
-from nvg.batch import BatchPlan, build_zip, plan_batch, run_batch
+from nvg.batch import BatchPlan, build_zip, copy_results, plan_batch, run_batch
+from nvg.export_folder import ExportFolderError, resolve_export_folder
 from nvg.sheet_io import SUPPORTED_EXTENSIONS, SheetError
 from nvg.ui import html
 from nvg.ui.context import AppContext
+from nvg.ui.folder import FolderPicker, folder_picker
 from nvg.ui.theme import status_cell_style
 
 TABLE_COLUMNS = [
@@ -71,7 +73,7 @@ def _check_text(plan: BatchPlan, index: int) -> str:
     return check
 
 
-def build_batch_tab(ctx: AppContext) -> None:
+def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPicker:
     source = gr.State(None)  # path of the uploaded sheet
 
     with gr.Row(equal_height=False):
@@ -96,6 +98,7 @@ def build_batch_tab(ctx: AppContext) -> None:
                 interactive=ctx.verifier is not None,
                 label="Check every line with Whisper and retry wrong ones",
             )
+            folder = folder_picker(folder_saved)
             fix_btn = gr.Button(
                 "🔍 Check & fix finished lines",
                 interactive=False,
@@ -107,6 +110,7 @@ def build_batch_tab(ctx: AppContext) -> None:
                 "⬇️ Download all audio (.zip)", variant="primary", interactive=False
             )
             sheet_btn = gr.DownloadButton("⬇️ Download updated sheet", interactive=False)
+            copy_btn = gr.Button("📁 Copy finished files to the export folder", size="sm")
             job_info = gr.Markdown(visible=False)
         with gr.Column(scale=3):
             summary = gr.HTML(
@@ -127,11 +131,11 @@ def build_batch_tab(ctx: AppContext) -> None:
     def load(path: str | None):
         return load_sheet(ctx, path)
 
-    def start(path: str | None, check_on: bool):
-        yield from run_sheet(ctx, path, check_on=check_on)
+    def start(path: str | None, check_on: bool, folder_text: str):
+        yield from run_sheet(ctx, path, check_on=check_on, folder_text=folder_text)
 
-    def fix(path: str | None):
-        yield from run_sheet(ctx, path, check_on=True, recheck=True)
+    def fix(path: str | None, folder_text: str):
+        yield from run_sheet(ctx, path, check_on=True, recheck=True, folder_text=folder_text)
 
     upload.change(
         load,
@@ -151,12 +155,23 @@ def build_batch_tab(ctx: AppContext) -> None:
     )
     run_outputs = [start_btn, stop_btn, progress, table, zip_btn, sheet_btn, upload, summary]
     start_btn.click(
-        start, [source, use_check], run_outputs, concurrency_limit=1, concurrency_id="engine"
+        start,
+        [source, use_check, folder.textbox],
+        run_outputs,
+        concurrency_limit=1,
+        concurrency_id="engine",
     ).then(lambda path: show_downloads(ctx, path), source, [zip_btn, sheet_btn])
-    fix_btn.click(fix, source, run_outputs, concurrency_limit=1, concurrency_id="engine").then(
-        lambda path: show_downloads(ctx, path), source, [zip_btn, sheet_btn]
-    )
+    fix_btn.click(
+        fix, [source, folder.textbox], run_outputs, concurrency_limit=1, concurrency_id="engine"
+    ).then(lambda path: show_downloads(ctx, path), source, [zip_btn, sheet_btn])
     stop_btn.click(stop_run, None, None, queue=False)
+    copy_btn.click(
+        lambda path, text: copy_to_folder(ctx, path, text),
+        [source, folder.textbox],
+        None,
+        concurrency_limit=None,
+    )
+    return folder
 
 
 EMPTY_SUMMARY = '<div class="nvg-empty">Your rows will appear here after you drop a file.</div>'
@@ -208,8 +223,39 @@ def load_sheet(ctx: AppContext, path: str | None) -> list:
     ]
 
 
+def _export_folder(text: str | None) -> Path | None:
+    try:
+        return resolve_export_folder(text)
+    except ExportFolderError as exc:
+        raise gr.Error(str(exc)) from exc
+
+
+def _copy_message(plan: BatchPlan, folder: Path) -> str:
+    _, failed = copy_results(plan, folder)
+    if failed:
+        gr.Warning(f"Could not copy {len(failed)} file(s) to {folder}: {', '.join(failed[:3])}")
+    return f"files saved in {folder}"
+
+
+def copy_to_folder(ctx: AppContext, path: str | None, folder_text: str | None) -> None:
+    """Copy button: put the finished audio and updated sheet in the export folder."""
+    if not path:
+        raise gr.Error("Drop a spreadsheet first.")
+    folder = _export_folder(folder_text)
+    if folder is None:
+        raise gr.Error("Choose an export folder first (type a path or click Browse…).")
+    plan = plan_batch(Path(path), ctx.bank, ctx.settings, ctx.engine.supported_languages)
+    if not plan.summary()["already_done"]:
+        raise gr.Error("No finished lines yet. Click Start first.")
+    gr.Info(_copy_message(plan, folder).capitalize())
+
+
 def run_sheet(
-    ctx: AppContext, path: str | None, check_on: bool = True, recheck: bool = False
+    ctx: AppContext,
+    path: str | None,
+    check_on: bool = True,
+    recheck: bool = False,
+    folder_text: str | None = None,
 ) -> Iterator[list]:
     """Start handler: run the batch, yielding full UI state after every row.
 
@@ -218,6 +264,7 @@ def run_sheet(
     """
     if not path:
         raise gr.Error("Drop a spreadsheet first.")
+    folder = _export_folder(folder_text)
     ctx.reload()
     plan = plan_batch(Path(path), ctx.bank, ctx.settings, ctx.engine.supported_languages)
     stop = _STOP_EVENTS[str(plan.job_dir)] = threading.Event()
@@ -232,7 +279,13 @@ def run_sheet(
     try:
         verifier = ctx.verifier if check_on else None
         events = run_batch(
-            plan, ctx.engine, ctx.settings, stop=stop, verifier=verifier, recheck=recheck
+            plan,
+            ctx.engine,
+            ctx.settings,
+            stop=stop,
+            verifier=verifier,
+            recheck=recheck,
+            export_folder=folder,
         )
         for event in events:
             finished = event.position
@@ -261,6 +314,8 @@ def run_sheet(
     listen = sum(1 for r in plan.rows if _check_text(plan, r.index).startswith("listen"))
     if listen:
         sub += f" · {listen} to listen to (Whisper heard other words)"
+    if folder is not None and s["already_done"]:
+        sub += f" · {_copy_message(plan, folder)}"
     (gr.Warning if stopped else gr.Info)(f"{label}: {sub}")
     yield [gr.update(interactive=s["to_generate"] > 0), gr.update(interactive=False),
            html.progress(finished if stopped else total, total, label, sub),
