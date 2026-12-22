@@ -419,6 +419,15 @@ checked with Whisper (`openai/whisper-large-v3-turbo` via transformers, on the G
    match exactly.
 3. Otherwise generate again with a slightly lower temperature (−0.15 per try, min
    0.3), up to `max_attempts` (4), and keep the attempt with the lowest error.
+**Runaways:** Chatterbox sometimes keeps going after a very short line ("drie",
+"I", "oranje" became 30+ s on the owner's PC). A try longer than
+`max(4 s, syllables / 1.5 + 2 s)` (`synthesis.runaway_limit`) counts as failed and is
+retried like a Whisper miss, also when the check is off; if every try runs away the
+shortest is kept and `check` says `listen: too long, best of N`.
+
+Audio over 30 s (one Whisper window) is transcribed in long-form mode
+(`return_timestamps=True`); without it transformers raises a ValueError.
+
 4. The sheet gets `check` (`ok`, `ok after 2 tries`, `listen: best of 4`) and `heard`.
 
 **Check & fix finished lines** (batch tab) transcribes the audio files of rows that

@@ -106,7 +106,7 @@ python create_sample_excel.py
   with `torch.cuda.empty_cache()` after each batch row.
 - Errors in one row never stop the batch; they go in that row's status.
 - Whisper check results go in the sheet's `check` (`ok`, `ok after N tries`,
-  `listen: best of N`, `fixed: spoken as` / `fixed: own recording` after a hand
+  `listen: best of N`, `listen: too long, best of N`, `fixed: spoken as` / `fixed: own recording` after a hand
   fix, or `ok: approved by you` when the user keeps a flagged line) and `heard` columns, never in `status`.
 - `spoken_as` (optional column) is what the engine reads; `text` is what Whisper
   checks against and what names the file.

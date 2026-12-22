@@ -79,6 +79,9 @@ def resample(audio: np.ndarray, sample_rate: int, target: int = WHISPER_SR) -> n
     return librosa.resample(audio, orig_sr=sample_rate, target_sr=target).astype(np.float32)
 
 
+WHISPER_MAX_SECONDS = 30  # one Whisper window
+
+
 class WhisperVerifier:
     """Whisper via transformers (already installed with Chatterbox). Runs on CUDA if present."""
 
@@ -108,6 +111,10 @@ class WhisperVerifier:
         if self._pipe is None:
             self.load()
         samples = resample(audio, sample_rate)
+        kwargs: dict[str, Any] = {}
+        if samples.size > WHISPER_MAX_SECONDS * WHISPER_SR:
+            # Whisper reads 30 s at a time; longer audio needs long-form (timestamp) mode.
+            kwargs["return_timestamps"] = True
         with torch.inference_mode():
             out = self._pipe(
                 {"raw": samples, "sampling_rate": WHISPER_SR},
@@ -115,6 +122,7 @@ class WhisperVerifier:
                     "language": _WHISPER_LANGUAGE.get(language, "english"),
                     "task": "transcribe",
                 },
+                **kwargs,
             )
         return str(out.get("text", "")).strip()
 
