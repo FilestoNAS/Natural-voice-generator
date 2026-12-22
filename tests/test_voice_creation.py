@@ -81,3 +81,18 @@ def test_delete_character_goes_to_trash(bank, settings):
     reloaded = load_voice_bank(settings.voices_dir)
     assert "lily" not in reloaded.characters
     assert all(u.id != "lily" for u in reloaded.unavailable)
+
+
+def test_long_clip_is_shortened_for_the_player(tmp_path):
+    from conftest import needs_ffmpeg  # noqa: F401
+    from conftest import write_wav
+
+    from nvg.ui import html
+    from nvg.voicebank import clip_seconds, shorten_clip, shortened_from
+
+    src = write_wav(tmp_path / "long take.wav", seconds=50.0, sr=16000)
+    out = shorten_clip(src, tmp_path / "clips", ffmpeg=None)
+    assert abs(clip_seconds(out) - 30.0) < 0.05
+    assert shortened_from(out) == 50.0
+    assert shortened_from(src) is None
+    assert "was <b>50 s</b>" in html.clip_length(30.0, 50.0)

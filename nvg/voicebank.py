@@ -120,6 +120,42 @@ def clip_seconds(path: Path, ffmpeg: str | None = None) -> float | None:
     return seconds
 
 
+CLIP_KEEP_SECONDS = 30  # the New voice player scrolls above ~38 s (Gradio draws 20 px/s)
+_SHORTENED = re.compile(r"_was(\d+)s_first(\d+)s$")
+
+
+def shorten_clip(
+    source: Path, out_dir: Path, ffmpeg: str | None, keep: float = CLIP_KEEP_SECONDS
+) -> Path:
+    """Copy the first `keep` seconds of a clip to a mono WAV; the name records both lengths."""
+    import uuid
+
+    source = Path(source)
+    total = clip_seconds(source, ffmpeg) or 0.0
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = re.sub(r"[^\w-]+", "_", source.stem)[:40] or "clip"
+    dst = out_dir / f"{uuid.uuid4().hex[:6]}_{stem}_was{int(round(total))}s_first{int(keep)}s.wav"
+    if ffmpeg:
+        import subprocess
+
+        cmd = [ffmpeg, "-hide_banner", "-y", "-i", str(source), "-t", str(keep), "-ac", "1",
+               str(dst)]  # fmt: skip
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.run(cmd, check=True, capture_output=True, creationflags=flags)
+    else:
+        import soundfile as sf
+
+        data, sr = sf.read(str(source), always_2d=True)
+        sf.write(str(dst), data[: int(keep * sr)].mean(axis=1), sr, subtype="PCM_16")
+    return dst
+
+
+def shortened_from(path: Path) -> float | None:
+    """Original length of a clip made by shorten_clip(), else None."""
+    match = _SHORTENED.search(Path(path).stem)
+    return float(match.group(1)) if match else None
+
+
 def load_character(folder: Path, category: str) -> Character:
     """Load one character folder; raises ValueError with a readable reason."""
     char_id = folder.name.lower()

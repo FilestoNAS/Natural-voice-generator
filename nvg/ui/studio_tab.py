@@ -24,6 +24,7 @@ from nvg.ui.context import AppContext
 from nvg.ui.folder import FolderPicker, folder_picker
 from nvg.voicebank import (
     CATEGORIES,
+    CLIP_KEEP_SECONDS,
     RANGES,
     VoiceBank,
     clip_seconds,
@@ -31,6 +32,8 @@ from nvg.voicebank import (
     delete_character,
     move_character,
     save_profile_settings,
+    shorten_clip,
+    shortened_from,
 )
 
 ALL = "all"
@@ -538,13 +541,30 @@ def build_studio_tab(
         concurrency_id="engine",
     )
     export_btn.click(export, [take, fmt, channels, folder.textbox], export_file)
+
+    def clip_hint(path: str | None) -> str:
+        if not path:
+            return ""
+        return html.clip_length(clip_seconds(Path(path), ctx.ffmpeg), shortened_from(Path(path)))
+
+    def fit_clip(path: str | None):
+        """Long clips scroll in the player (Gradio draws 20 px per second): keep the start."""
+        if not path:
+            return gr.update()
+        seconds = clip_seconds(Path(path), ctx.ffmpeg)
+        if seconds is None or seconds <= CLIP_KEEP_SECONDS:
+            return gr.update()
+        try:
+            out = ctx.settings.output_dir / "studio" / "_clips"
+            return str(shorten_clip(Path(path), out, ctx.ffmpeg))
+        except Exception:  # noqa: BLE001 - keep the original; the hint still shows its length
+            return gr.update()
+
     new_audio.change(
-        lambda path: html.clip_length(clip_seconds(Path(path), ctx.ffmpeg)) if path else "",
-        new_audio,
-        clip_info,
-        show_progress="hidden",
-        concurrency_limit=None,
+        clip_hint, new_audio, clip_info, show_progress="hidden", concurrency_limit=None
     )
+    for event in (new_audio.upload, new_audio.stop_recording):
+        event(fit_clip, new_audio, new_audio, show_progress="hidden", concurrency_limit=None)
     create_btn.click(
         create,
         [new_name, new_category, new_language, new_audio, new_desc, category, search],
