@@ -300,3 +300,28 @@ def test_reusable_count_before_starting(tmp_path, bank, settings, engine):
     sheet.write_text("id,character,language,text\n2,tim,nl,Dag.\n1,tim,nl,Hallo!\n")  # reordered
     plan = plan_batch(sheet, bank, settings)
     assert reusable_count(plan, earlier_lines(settings.output_dir, exclude=plan.job_dir)) == 1
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg on PATH")
+def test_fixes_made_in_the_app_carry_over_to_an_edited_sheet(tmp_path, bank, settings, engine):
+    from nvg.batch import accept_take, make_take
+
+    sheet = tmp_path / "lines.csv"
+    sheet.write_text("id,character,language,text\n1,tim,nl,paaseieren\n2,tim,nl,Dag.\n")
+    plan = plan_batch(sheet, bank, settings)
+    list(run_batch(plan, engine, settings, export=fake_export))
+    take = make_take(plan, plan.rows[0], engine, settings, spoken="paas-eieren",
+                     export=fake_export)  # fmt: skip
+    take.path.write_bytes(b"fixed take")
+    accept_take(plan, plan.rows[0], take)
+
+    sheet.write_text("id,character,language,text,format\n1,tim,nl,paaseieren,\n"
+                     "2,tim,nl,Dag.,\n3,tim,nl,Nieuw.,\n")  # fmt: skip
+    engine.requests.clear()
+    plan2 = plan_batch(sheet, bank, settings)
+    events = list(run_batch(plan2, engine, settings, export=fake_export))
+    assert [e.status for e in events] == ["reused", "reused", "done"]
+    assert plan2.audio_path(plan2.rows[0]).read_bytes() == b"fixed take"
+    assert plan2.frame.loc[0, "check"] == "fixed: spoken as"
+    assert plan2.frame.loc[0, "spoken_as"] == "paas-eieren"
+    assert [r.text for r in engine.requests] == ["Nieuw."]
