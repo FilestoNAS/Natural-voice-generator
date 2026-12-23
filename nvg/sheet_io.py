@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 REQUIRED_COLUMNS = ("id", "character", "language", "text")
-OPTIONAL_COLUMNS = ("format", "channels", "emotion", "status", "sound")
+OPTIONAL_COLUMNS = ("format", "channels", "emotion", "status", "sound", "sound_position")
 ALL_COLUMNS = REQUIRED_COLUMNS + OPTIONAL_COLUMNS
 SUPPORTED_EXTENSIONS = (".xlsx", ".xlsm", ".xls", ".csv", ".ods")
 PREFERRED_SHEET = "voicelines"
@@ -28,6 +28,9 @@ _HEADER_ALIASES = {
     "phonetic": "spoken_as", "prononciation": "spoken_as", "say_as": "spoken_as",
     "geluid": "sound", "son": "sound", "bruit": "sound", "sfx": "sound",
     "sound_effect": "sound", "dierengeluid": "sound", "animal_sound": "sound",
+    "sound_at": "sound_position", "position": "sound_position", "positie": "sound_position",
+    "plaats": "sound_position", "geluid_positie": "sound_position",
+    "geluid_waar": "sound_position", "position_son": "sound_position",
 }  # fmt: skip
 
 
