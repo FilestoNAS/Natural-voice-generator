@@ -362,11 +362,28 @@ def _line_key(file_name: str, text: object, emotion: object) -> tuple:
     return (file_name.lower(), _norm(text), _norm(emotion).lower())
 
 
-def earlier_lines(output_dir: Path, exclude: Path | None = None) -> dict[tuple, EarlierLine]:
+def _check_rank(check: str) -> int:
+    """How good an earlier take is: hand fix > approved by you > ok > flagged."""
+    check = check.strip().lower()
+    if check.startswith("fixed"):
+        return 3
+    if check == APPROVED:
+        return 2
+    if check.startswith("ok"):
+        return 1
+    return 0
+
+
+EarlierLines = dict[tuple, list[EarlierLine]]
+
+
+def earlier_lines(output_dir: Path, exclude: Path | None = None) -> EarlierLines:
     """Finished lines of every earlier run in output_dir, so an edited sheet (a new job
     folder) can reuse them. Keyed by file name (id, voice, language, format) + text +
-    emotion; the newest file wins (so hand fixes made in the app carry over)."""
-    found: dict[tuple, tuple[float, EarlierLine]] = {}
+    emotion. Candidates are sorted best first: a hand fix, then a line you approved,
+    then ok, then flagged; the newest file wins between equals. So a later full re-run
+    never hides a fix or approval made in the app."""
+    found: dict[tuple, list[tuple[int, float, EarlierLine]]] = {}
     if not output_dir.is_dir():
         return {}
     for job in output_dir.iterdir():
@@ -392,46 +409,51 @@ def earlier_lines(output_dir: Path, exclude: Path | None = None) -> dict[tuple, 
                 line = EarlierLine(path, str(rec.get("check", "") or ""),
                                    str(rec.get("heard", "") or ""),
                                    _norm(rec.get("spoken_as")))  # fmt: skip
-                if key not in found or mtime > found[key][0]:
-                    found[key] = (mtime, line)
-    return {key: line for key, (_, line) in found.items()}
+                found.setdefault(key, []).append((_check_rank(line.check), mtime, line))
+    return {
+        key: [line for _, _, line in sorted(items, key=lambda i: (i[0], i[1]), reverse=True)]
+        for key, items in found.items()
+    }
 
 
-def _earlier_match(
-    plan: BatchPlan, row: PlannedRow, earlier: dict[tuple, EarlierLine]
-) -> EarlierLine | None:
+def _earlier_match(plan: BatchPlan, row: PlannedRow, earlier: EarlierLines) -> EarlierLine | None:
     if row.error or row.skip or row.character is None or not earlier:
         return None
     key = _line_key(plan.audio_path(row).name, row.text, row.emotion)
-    line = earlier.get(key)
-    if line is None:
-        return None
+    for line in earlier.get(key, []):
+        if _usable(row, line):
+            return line
+    return None
+
+
+def _usable(row: PlannedRow, line: EarlierLine) -> bool:
     # A fix made in the app (Spoken as, own recording, approval) carries over, unless
     # the sheet now asks for another respelling of its own.
     if row.spoken and row.spoken != line.spoken:
-        return None
+        return False
+    assert row.character is not None
     try:
         if row.character.reference_audio.stat().st_mtime > line.path.stat().st_mtime:
-            return None  # the voice's clip changed after this line was made
+            return False  # the voice's clip changed after this line was made
     except OSError:
-        return None
+        return False
     try:
         import soundfile as sf
 
         channels = sf.info(str(line.path)).channels
         if channels != (2 if row.channels == "stereo" else 1):
-            return None
+            return False
     except Exception:  # noqa: BLE001 - format soundfile can't read: trust the file name
         pass
-    return line
+    return True
 
 
-def reusable_count(plan: BatchPlan, earlier: dict[tuple, EarlierLine]) -> int:
+def reusable_count(plan: BatchPlan, earlier: EarlierLines) -> int:
     """How many rows still to generate can be copied from earlier runs instead."""
     return sum(1 for r in plan.rows if not plan.is_done(r) and _earlier_match(plan, r, earlier))
 
 
-def reuse_line(plan: BatchPlan, row: PlannedRow, earlier: dict[tuple, EarlierLine]) -> bool:
+def reuse_line(plan: BatchPlan, row: PlannedRow, earlier: EarlierLines) -> bool:
     """Copy a matching line from an earlier run instead of generating it again.
 
     Not reused when the voice's reference clip is newer than the old file (the voice

@@ -361,8 +361,10 @@ name (id, voice, language, format), same `text` and emotion, status `done`, file
 present. Hand fixes made in the app carry over: the file is the accepted take, and
 `check` (`fixed: spoken as`, `fixed: own recording`, `ok: approved by you`), `heard`
 and the app's `spoken_as` are copied with it (event status `reused`). A line is not
-reused when the new sheet has its own, different `spoken_as`, unless the voice's reference clip is newer than the old file or the channel
-count differs. Only new or changed lines are generated. Old job folders are only
+reused when the new sheet has its own, different `spoken_as`. When several earlier
+runs have the line, the best take wins: a hand fix, then `ok: approved by you`, then
+`ok…`, then a flagged one; the newest file only between equals. A take is passed over when the voice's
+reference clip is newer than it or the channel count differs. Only new or changed lines are generated. Old job folders are only
 read, never changed. On upload a message says how many lines will be reused
 (`reusable_count()`). Profile setting changes (exaggeration etc.) are not detected:
 change the reference clip's date or clear the status to force a line.
