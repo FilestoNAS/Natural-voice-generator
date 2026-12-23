@@ -253,3 +253,39 @@ def test_text_take_uses_the_variation_setting(sheet, bank, settings, engine):
               export=fake_export)  # fmt: skip
     assert engine.requests[-1].temperature == 0.5
     assert engine.requests[-1].reference_audio == plan.rows[0].character.reference_audio
+
+
+def test_edited_sheet_reuses_lines_from_earlier_run(tmp_path, bank, settings, engine):
+    cols = "id,character,language,text\n"
+    first = tmp_path / "lines.csv"
+    first.write_text(cols + "1,tim,nl,Hallo.\n2,tim,nl,Dag.\n3,tim,nl,Tot straks.\n")
+    plan = plan_batch(first, bank, settings)
+    list(run_batch(plan, engine, settings, export=fake_export))
+    assert len(engine.requests) == 3
+
+    # Edited sheet: row 2's text changed, row 4 added, a duplicate row removed nothing else.
+    first.write_text(cols + "1,tim,nl,Hallo.\n2,tim,nl,Goeiedag.\n3,tim,nl,Tot straks.\n"
+                     "4,tim,nl,Nieuw.\n")  # fmt: skip
+    engine.requests.clear()
+    plan2 = plan_batch(first, bank, settings)
+    assert plan2.job_dir != plan.job_dir
+    events = list(run_batch(plan2, engine, settings, export=fake_export))
+    assert [e.status for e in events] == ["reused", "done", "reused", "done"]
+    assert [r.text for r in engine.requests] == ["Goeiedag.", "Nieuw."]
+    assert all(plan2.is_done(r) for r in plan2.rows)
+
+
+def test_no_reuse_after_the_voice_clip_changed(tmp_path, bank, settings, engine):
+    import os
+
+    sheet = tmp_path / "lines.csv"
+    sheet.write_text("id,character,language,text\n1,tim,nl,Hallo.\n")
+    list(run_batch(plan_batch(sheet, bank, settings), engine, settings, export=fake_export))
+    ref = bank.characters["tim"].reference_audio
+    future = ref.stat().st_mtime + 3600
+    os.utime(ref, (future, future))  # the user recorded a new reference clip
+    sheet.write_text("id,character,language,text\n1,tim,nl,Hallo.\n2,tim,nl,Dag.\n")
+    engine.requests.clear()
+    events = list(run_batch(plan_batch(sheet, bank, settings), engine, settings,
+                            export=fake_export))  # fmt: skip
+    assert [e.status for e in events] == ["done", "done"]

@@ -353,6 +353,15 @@ uses these columns, WAV/MP3/OGG or Mono/Stereo override them for every row
 (`plan_batch(fmt=, channels=)`). Changing the choice re-plans the table; rows
 whose file doesn't exist in the new format are generated again.
 
+**Reusing earlier runs.** A changed sheet (one cell edited, rows removed, saved again
+by Excel, or the downloaded *updated sheet* dropped instead of the original) has a new
+content hash and so a new job folder. Before generating a row, `run_batch` looks for
+the same line in every earlier job folder in `output/` (`earlier_lines()`): same file
+name (id, voice, language, format), same `text`, `spoken_as` and emotion, status
+`done`, file present. It is copied in with its `check`/`heard` (event status
+`reused`), unless the voice's reference clip is newer than the old file or the channel
+count differs. Only new or changed lines are generated.
+
 Supported files: `.xlsx`, `.xlsm` (openpyxl), `.xls` (xlrd), `.csv`
 (auto-detects `,` or `;` and UTF-8 or Windows-1252), `.ods` (odfpy). The first
 sheet is used unless one is named `voicelines`. The updated sheet is always
