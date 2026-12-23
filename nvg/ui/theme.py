@@ -233,7 +233,7 @@ TOGGLE_DARK_JS = """
 def status_cell_style(value: object) -> str:
     """Inline style for a status cell in the batch table (pandas Styler)."""
     text = str(value).lower()
-    if text == "done" or text == "already done":
+    if text in ("done", "already done", "reused"):
         return "color: #059669; font-weight: 600"
     if text.startswith("error"):
         return "color: #dc2626; font-weight: 600"

@@ -564,7 +564,7 @@ def run_sheet(
         for event in events:
             finished = event.position
             live[event.row.index] = event.status
-            if event.status not in ("already done", "checked ok"):
+            if event.status not in ("already done", "checked ok", "reused"):
                 generated += 1
             remaining = total - event.position
             elapsed = time.perf_counter() - started

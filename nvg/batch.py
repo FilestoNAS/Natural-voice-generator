@@ -304,11 +304,20 @@ def run_batch(
     plan.audio_dir.mkdir(parents=True, exist_ok=True)
     total = len(plan.rows)
     write_progress(plan.frame, plan.progress_path)
+    earlier = earlier_lines(settings.output_dir, exclude=plan.job_dir)
 
     for position, row in enumerate(plan.rows, start=1):
         if stop is not None and stop.is_set():
             break
         started = time.perf_counter()
+        if not plan.is_done(row) and reuse_line(plan, row, earlier):
+            write_progress(plan.frame, plan.progress_path)
+            if export_folder is not None:
+                with contextlib.suppress(OSError):
+                    copy_into(plan.audio_path(row), export_folder)
+            check = str(plan.frame.at[row.index, "check"])
+            yield BatchEvent(position, total, row, "reused", check=check)
+            continue
         if plan.is_done(row):
             if not (recheck and verifier is not None):
                 check = str(plan.frame.at[row.index, "check"])
@@ -332,6 +341,93 @@ def run_batch(
         check = str(plan.frame.at[row.index, "check"]) if status == DONE else ""
         yield BatchEvent(position, total, row, status, time.perf_counter() - started,
                          check=check)  # fmt: skip
+
+
+@dataclass(frozen=True)
+class EarlierLine:
+    """A finished line from an earlier run (another job folder)."""
+
+    path: Path
+    check: str
+    heard: str
+
+
+def _line_key(file_name: str, text: object, spoken: object, emotion: object) -> tuple:
+    def norm(value: object) -> str:
+        value = "" if value is None else str(value)
+        return "" if value.lower() == "nan" else clean_text(value)
+
+    return (file_name.lower(), norm(text), norm(spoken), norm(emotion).lower())
+
+
+def earlier_lines(output_dir: Path, exclude: Path | None = None) -> dict[tuple, EarlierLine]:
+    """Finished lines of every earlier run in output_dir, so an edited sheet (a new job
+    folder) can reuse them. Keyed by file name (id, voice, language, format) + text +
+    spoken_as + emotion; the newest file wins."""
+    found: dict[tuple, tuple[float, EarlierLine]] = {}
+    if not output_dir.is_dir():
+        return {}
+    for job in output_dir.iterdir():
+        if not job.is_dir() or (exclude is not None and job.resolve() == exclude.resolve()):
+            continue
+        for progress in job.glob("*_progress.*"):
+            if progress.name.endswith(".part"):
+                continue
+            try:
+                frame = read_sheet(progress)
+            except Exception:  # noqa: BLE001 - an unreadable old sheet is just skipped
+                continue
+            for _, rec in frame.iterrows():
+                name = str(rec.get("file", "") or "").strip()
+                if str(rec.get("status", "")).strip().lower() != DONE or not name:
+                    continue
+                path = job / "audio" / name
+                try:
+                    mtime = path.stat().st_mtime
+                except OSError:
+                    continue
+                key = _line_key(name, rec.get("text"), rec.get("spoken_as"), rec.get("emotion"))
+                line = EarlierLine(path, str(rec.get("check", "") or ""),
+                                   str(rec.get("heard", "") or ""))  # fmt: skip
+                if key not in found or mtime > found[key][0]:
+                    found[key] = (mtime, line)
+    return {key: line for key, (_, line) in found.items()}
+
+
+def reuse_line(plan: BatchPlan, row: PlannedRow, earlier: dict[tuple, EarlierLine]) -> bool:
+    """Copy a matching line from an earlier run instead of generating it again.
+
+    Not reused when the voice's reference clip is newer than the old file (the voice
+    changed) or the old file has the wrong number of channels."""
+    if row.error or row.skip or row.character is None or not earlier:
+        return False
+    dst = plan.audio_path(row)
+    key = _line_key(dst.name, row.text, row.spoken, row.emotion)
+    line = earlier.get(key)
+    if line is None:
+        return False
+    try:
+        if row.character.reference_audio.stat().st_mtime > line.path.stat().st_mtime:
+            return False
+    except OSError:
+        return False
+    try:
+        import soundfile as sf
+
+        channels = sf.info(str(line.path)).channels
+        if channels != (2 if row.channels == "stereo" else 1):
+            return False
+    except Exception:  # noqa: BLE001 - format soundfile can't read: trust the file name
+        pass
+    tmp = dst.with_name(dst.name + ".part")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(line.path, tmp)
+    tmp.replace(dst)
+    plan.frame.at[row.index, "status"] = DONE
+    plan.frame.at[row.index, "file"] = dst.name
+    plan.frame.at[row.index, "check"] = line.check
+    plan.frame.at[row.index, "heard"] = line.heard
+    return True
 
 
 def _recheck_existing(
