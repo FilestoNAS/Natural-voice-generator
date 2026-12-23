@@ -166,3 +166,34 @@ def write_progress(frame: pd.DataFrame, dst: Path) -> None:
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+def snapshot_sheet(original: Path, output_dir: Path) -> Path:
+    """Copy a spreadsheet from anywhere on this PC into output/_sheets/<hash>/<name>, so
+    a run reads a file that doesn't change under it, while the user keeps editing the
+    original. Same content gives the same copy (and so the same job folder).
+
+    Raises SheetError with a readable message when the file can't be read."""
+    import hashlib
+
+    original = Path(str(original).strip().strip('"'))
+    if not str(original) or not original.is_file():
+        raise SheetError(f"file not found: {original}")
+    if original.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        raise SheetError(
+            f"unsupported file type '{original.suffix}' (use {', '.join(SUPPORTED_EXTENSIONS)})"
+        )
+    try:
+        data = _retry(original.read_bytes, original.name)
+    except PermissionError as exc:
+        raise SheetError(f"{original.name} can't be read right now: {exc}") from exc
+    except OSError as exc:
+        raise SheetError(f"{original.name} can't be read: {exc}") from exc
+    digest = hashlib.sha256(data).hexdigest()[:8]
+    dst = Path(output_dir) / "_sheets" / digest / original.name
+    if not dst.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(dst.name + ".part")
+        tmp.write_bytes(data)
+        os.replace(tmp, dst)
+    return dst

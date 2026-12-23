@@ -26,8 +26,13 @@ from nvg.batch import (
     reusable_count,
     run_batch,
 )
-from nvg.export_folder import ExportFolderError, resolve_export_folder, show_in_folder
-from nvg.sheet_io import SUPPORTED_EXTENSIONS, SheetError
+from nvg.export_folder import (
+    ExportFolderError,
+    pick_sheet,
+    resolve_export_folder,
+    show_in_folder,
+)
+from nvg.sheet_io import SUPPORTED_EXTENSIONS, SheetError, snapshot_sheet
 from nvg.sounds import SoundLibrary
 from nvg.synthesis import SynthesisError
 from nvg.ui import html
@@ -108,6 +113,22 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                 file_types=list(SUPPORTED_EXTENSIONS),
                 type="filepath",
                 elem_classes="nvg-dropzone",
+            )
+            with gr.Row(equal_height=True, elem_classes="nvg-folder-row"):
+                sheet_path = gr.Textbox(
+                    label="📄 Or open it from this PC",
+                    placeholder=r"e.g. H:\LOLO&NONA\Stem-NONA-FR.xlsx",
+                    scale=5,
+                    min_width=220,
+                    max_lines=1,
+                )
+                open_btn = gr.Button("Open…", scale=1, min_width=90, variant="secondary")
+            reload_btn = gr.Button("🔄 Reload after editing in Excel", size="sm")
+            gr.Markdown(
+                "Edited the sheet in Excel? **Save** it there, then click **🔄 Reload**. "
+                "(A dropped file is a copy, so open it with **Open…** to reload it.) "
+                "Finished lines are kept.",
+                elem_classes="nvg-hint-left",
             )
             gr.Markdown(
                 "Columns: **id, character, language, text**, and optionally **format** "
@@ -286,6 +307,25 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
     ]
     choice = [out_fmt, out_ch]
     upload.change(load, [upload, *choice], load_outputs)
+
+    def load_from_pc(text: str | None, fmt: str, ch: str):
+        return load_sheet_from_pc(ctx, text, fmt, ch)
+
+    def open_sheet(text: str | None) -> str:
+        try:
+            chosen = pick_sheet(text)
+        except ExportFolderError as exc:
+            gr.Warning(str(exc))
+            return text or ""
+        return chosen if chosen is not None else (text or "")
+
+    # Dialogs and reloads aren't queued behind a running batch.
+    open_btn.click(open_sheet, sheet_path, sheet_path, show_progress="hidden",
+                   concurrency_limit=None).then(
+        load_from_pc, [sheet_path, *choice], load_outputs, concurrency_limit=None
+    )  # fmt: skip
+    reload_btn.click(load_from_pc, [sheet_path, *choice], load_outputs, concurrency_limit=None)
+    sheet_path.submit(load_from_pc, [sheet_path, *choice], load_outputs, concurrency_limit=None)
     # A different format means different files: re-plan so the table shows what's done.
     for radio in choice:
         radio.change(load, [source, *choice], load_outputs, show_progress="hidden")
@@ -508,6 +548,22 @@ def _plan(ctx: AppContext, path: str, fmt: str = SHEET, ch: str = SHEET) -> Batc
         fmt=None if fmt in (None, SHEET) else fmt,
         channels=None if ch in (None, SHEET) else ch,
     )
+
+
+def load_sheet_from_pc(
+    ctx: AppContext, text: str | None, fmt: str = SHEET, ch: str = SHEET
+) -> list:
+    """Open (or reload) a sheet by its path on this PC: a fresh copy each time, so edits
+    made in Excel show up. Same outputs as load_sheet()."""
+    if not text or not text.strip():
+        gr.Warning("Choose a spreadsheet with Open… or paste its path first.")
+        return [gr.update() for _ in range(10)]
+    try:
+        snapshot = snapshot_sheet(Path(text), ctx.settings.output_dir)
+    except SheetError as exc:
+        gr.Warning(str(exc))
+        return [gr.update() for _ in range(10)]
+    return load_sheet(ctx, str(snapshot), fmt, ch)
 
 
 def load_sheet(ctx: AppContext, path: str | None, fmt: str = SHEET, ch: str = SHEET) -> list:
