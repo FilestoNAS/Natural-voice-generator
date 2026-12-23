@@ -32,6 +32,7 @@ from nvg.languages import LanguageError, normalize_language
 from nvg.pacing import line_pace
 from nvg.settings import Settings
 from nvg.sheet_io import output_suffix, read_progress, read_sheet, write_progress
+from nvg.sounds import SoundLibrary
 from nvg.synthesis import (
     ENGINE_LOCK,
     SynthesisError,
@@ -71,6 +72,7 @@ class PlannedRow:
     emotion: str
     file_stem: str
     spoken: str = ""  # optional 'spoken_as' respelling used for generation
+    sound: Path | None = None  # own sound file (sound column), played before the line
     error: str | None = None
     skip: str | None = None  # e.g. "empty text"
     warnings: list[str] = field(default_factory=list)
@@ -178,12 +180,13 @@ def plan_batch(
 
     rows: list[PlannedRow] = []
     seen: dict[str, int] = {}
+    sounds = SoundLibrary(settings.sounds_dir)
     for index, record in frame.iterrows():
         if fmt:
             record["format"] = fmt
         if channels:
             record["channels"] = channels
-        rows.append(_plan_row(int(index), record, bank, supported_languages, seen))
+        rows.append(_plan_row(int(index), record, bank, supported_languages, seen, sounds))
     plan = BatchPlan(source, job_dir, progress_path, frame, rows)
     if not fmt:
         _use_rendered_format(plan)
@@ -210,6 +213,7 @@ def _plan_row(
     bank: VoiceBank,
     supported: frozenset[str],
     seen: dict[str, int],
+    sounds: SoundLibrary | None = None,
 ) -> PlannedRow:
     row_id = str(record["id"]).strip()
     warnings: list[str] = []
@@ -223,17 +227,36 @@ def _plan_row(
     _, w = normalize_emotion(record.get("emotion"))
     warnings += [w] if w else []
 
+    sound_name = str(record.get("sound", "") or "").strip()
+    sound = None
+    if sound_name.lower() == "nan":
+        sound_name = ""
+    if sound_name:
+        found = sounds.find(sound_name) if sounds is not None else None
+        if found is None:
+            hint = sounds.suggest(sound_name) if sounds is not None else None
+            suggestion = f" (did you mean {hint}?)" if hint else ""
+            error = f"unknown sound '{sound_name}'{suggestion}"
+        else:
+            sound = found
+    text = clean_text(record["text"])
+    sound_only = bool(sound_name) and not text  # just the sound, no voiceline
+
     language: str | None = None
-    try:
-        language = normalize_language(record["language"])
-        if language not in supported:
-            error = f"unsupported language '{language}' for this engine"
-    except LanguageError as exc:
-        error = str(exc)
+    raw_language = str(record["language"]).strip()
+    if not (sound_only and not raw_language):
+        try:
+            language = normalize_language(record["language"])
+            if language not in supported and not sound_only:
+                error = error or f"unsupported language '{language}' for this engine"
+        except LanguageError as exc:
+            error = error or str(exc)
 
     name = str(record["character"]).strip()
-    character = bank.find(name) if name else None
-    if not name:
+    character = bank.find(name) if name and not sound_only else None
+    if sound_only:
+        pass
+    elif not name:
         error = error or "character is empty"
     elif character is None:
         reason = bank.unavailable_reason(name)
@@ -244,13 +267,18 @@ def _plan_row(
             suggestion = f" (did you mean {hint}?)" if hint else ""
             error = error or f"unknown character '{name}'{suggestion}"
 
-    text = clean_text(record["text"])
-    if not text:
+    if not text and not sound_only:
         skip = "empty text"
     if not row_id:
         error = error or "id is empty"
 
-    stem_base = safe_filename(f"{row_id}_{character.id if character else name}_{language or 'xx'}")
+    if sound_only:  # <id>_<sound>[_<language>]
+        label = (sound.path.stem if sound else Path(sound_name.replace("\\", "/")).stem) or "sound"
+        stem_base = safe_filename(f"{row_id}_{label}" + (f"_{language}" if language else ""))
+    else:
+        stem_base = safe_filename(
+            f"{row_id}_{character.id if character else name}_{language or 'xx'}"
+        )
     count = seen.get(stem_base.lower(), 0) + 1
     seen[stem_base.lower()] = count
     if count > 1:
@@ -272,6 +300,7 @@ def _plan_row(
         emotion=str(record.get("emotion", "")),
         file_stem=stem,
         spoken=spoken,
+        sound=sound.path if sound else None,
         error=error,
         skip=skip,
         warnings=warnings,
@@ -370,8 +399,8 @@ def _norm(value: object) -> str:
     return "" if value.lower() == "nan" else clean_text(value)
 
 
-def _line_key(file_name: str, text: object, emotion: object) -> tuple:
-    return (file_name.lower(), _norm(text), _norm(emotion).lower())
+def _line_key(file_name: str, text: object, emotion: object, sound: object = "") -> tuple:
+    return (file_name.lower(), _norm(text), _norm(emotion).lower(), _norm(sound).lower())
 
 
 def _check_rank(check: str) -> int:
@@ -417,7 +446,7 @@ def earlier_lines(output_dir: Path, exclude: Path | None = None) -> EarlierLines
                     mtime = path.stat().st_mtime
                 except OSError:
                     continue
-                key = _line_key(name, rec.get("text"), rec.get("emotion"))
+                key = _line_key(name, rec.get("text"), rec.get("emotion"), rec.get("sound"))
                 line = EarlierLine(path, str(rec.get("check", "") or ""),
                                    str(rec.get("heard", "") or ""),
                                    _norm(rec.get("spoken_as")))  # fmt: skip
@@ -431,7 +460,8 @@ def earlier_lines(output_dir: Path, exclude: Path | None = None) -> EarlierLines
 def _earlier_match(plan: BatchPlan, row: PlannedRow, earlier: EarlierLines) -> EarlierLine | None:
     if row.error or row.skip or row.character is None or not earlier:
         return None
-    key = _line_key(plan.audio_path(row).name, row.text, row.emotion)
+    sound = plan.frame.at[row.index, "sound"] if "sound" in plan.frame.columns else ""
+    key = _line_key(plan.audio_path(row).name, row.text, row.emotion, sound)
     for line in earlier.get(key, []):
         if _usable(row, line):
             return line
@@ -504,6 +534,19 @@ def _recheck_existing(
     return result.passed
 
 
+SOUND_RATE = 44100
+SOUND_GAP_SECONDS = 0.3  # silence between a row's sound and its voiceline
+
+
+def with_sound(row: PlannedRow, audio: np.ndarray, rate: int, ffmpeg: str) -> np.ndarray:
+    """The row's own sound (if any), a short pause, then the voiceline."""
+    if row.sound is None:
+        return audio
+    sound = decode_audio(row.sound, ffmpeg, rate)
+    gap = np.zeros(int(rate * SOUND_GAP_SECONDS), np.float32)
+    return np.concatenate([sound.astype(np.float32), gap, np.asarray(audio, np.float32)])
+
+
 def _process_row(
     plan: BatchPlan,
     row: PlannedRow,
@@ -517,6 +560,19 @@ def _process_row(
         return f"error: {row.error}"
     if row.skip:
         return f"skipped: {row.skip}"
+    if row.sound is not None and not row.text:  # just the sound
+        try:
+            audio = decode_audio(row.sound, ffmpeg, SOUND_RATE)
+            if audio.size == 0:
+                return "error: the sound file is empty"
+            export(audio, SOUND_RATE, plan.audio_path(row),
+                   ExportOptions(fmt=row.fmt, channels=row.channels, pace=1.0), settings.audio,
+                   ffmpeg=ffmpeg)  # fmt: skip
+        except Exception as exc:  # noqa: BLE001 - one bad row must not stop the batch
+            return f"error: sound: {exc}"
+        plan.frame.at[row.index, "check"] = ""
+        plan.frame.at[row.index, "heard"] = ""
+        return DONE
     assert row.character is not None and row.language is not None
     line = resolve_line_settings(row.character, row.language, row.emotion)
     try:
@@ -530,7 +586,7 @@ def _process_row(
             line.max_rate,
         )  # fmt: skip
         export(
-            result.audio,
+            with_sound(row, result.audio, result.sample_rate, ffmpeg),
             result.sample_rate,
             plan.audio_path(row),
             ExportOptions(fmt=row.fmt, channels=row.channels, pace=pace),
@@ -633,6 +689,7 @@ def make_take(
         check = verify_audio(verifier, audio, rate, row.language, row.text, settings.verify)
         heard, passed = check.heard, check.passed
     dst = plan.job_dir / "_takes" / f"{row.file_stem}_{uuid.uuid4().hex[:6]}"
+    audio = with_sound(row, audio, rate, ffmpeg)
     path = export(audio, rate, dst, ExportOptions(row.fmt, row.channels, pace), settings.audio,
                   ffmpeg=ffmpeg)  # fmt: skip
     return Take(Path(path), how, spoken.strip(), heard, passed)

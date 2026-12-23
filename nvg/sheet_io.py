@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 REQUIRED_COLUMNS = ("id", "character", "language", "text")
-OPTIONAL_COLUMNS = ("format", "channels", "emotion", "status")
+OPTIONAL_COLUMNS = ("format", "channels", "emotion", "status", "sound")
 ALL_COLUMNS = REQUIRED_COLUMNS + OPTIONAL_COLUMNS
 SUPPORTED_EXTENSIONS = (".xlsx", ".xlsm", ".xls", ".csv", ".ods")
 PREFERRED_SHEET = "voicelines"
@@ -26,6 +26,8 @@ _HEADER_ALIASES = {
     "emotie": "emotion", "émotion": "emotion", "emotie/emotion": "emotion",
     "spoken_as": "spoken_as", "uitspraak": "spoken_as", "fonetisch": "spoken_as",
     "phonetic": "spoken_as", "prononciation": "spoken_as", "say_as": "spoken_as",
+    "geluid": "sound", "son": "sound", "bruit": "sound", "sfx": "sound",
+    "sound_effect": "sound", "dierengeluid": "sound", "animal_sound": "sound",
 }  # fmt: skip
 
 
@@ -89,6 +91,10 @@ def read_sheet(path: Path) -> pd.DataFrame:
     frame = _read_csv(path) if suffix == ".csv" else _read_excel(path)
     frame = frame.rename(columns=_normalize_header)
     frame = frame.loc[:, ~frame.columns.duplicated()]
+    if "sound" in frame.columns:  # a sheet of only sounds needs no voice columns
+        for column in ("character", "language", "text"):
+            if column not in frame.columns:
+                frame[column] = ""
     missing = [c for c in REQUIRED_COLUMNS if c not in frame.columns]
     if missing:
         raise SheetError(f"missing column(s): {', '.join(missing)}")

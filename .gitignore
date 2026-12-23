@@ -20,3 +20,6 @@ voices/**/*.flac
 # Voices deleted from the app (kept for restoring) and engine voice caches
 voices/_deleted/
 voices/**/*.safetensors
+
+# Your own sound files (animal sounds, effects) stay on your machine
+sounds/

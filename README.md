@@ -39,6 +39,10 @@ your own PC; nothing is sent online.
   or *↻ Try again*. A `spoken_as` column in the sheet does the same for a whole run.
   *⚑ Fix all flagged lines, one by one* walks through every line Whisper flagged;
   *✓ Sounds OK, keep this line* confirms one that is fine after all.
+  **Animal sounds:** put your own sound files in the `sounds` folder (*🐮 Animal
+  sounds & effects* → *Open sounds folder*) and type a name like `koe` in a `sound`
+  column. Only a sound gives `<id>_koe.ogg`; a sound plus text plays the sound first,
+  then the voiceline.
   `python create_sample_excel.py` makes a
   sample sheet.
 

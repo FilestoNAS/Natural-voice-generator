@@ -28,6 +28,7 @@ from nvg.batch import (
 )
 from nvg.export_folder import ExportFolderError, resolve_export_folder, show_in_folder
 from nvg.sheet_io import SUPPORTED_EXTENSIONS, SheetError
+from nvg.sounds import SoundLibrary
 from nvg.synthesis import SynthesisError
 from nvg.ui import html
 from nvg.ui.context import AppContext
@@ -62,6 +63,10 @@ def plan_table(plan: BatchPlan, live: dict[int, str] | None = None):
                 f"error: {r.error}" if r.error else (f"skipped: {r.skip}" if r.skip else "waiting")
             )
         text = r.text if len(r.text) <= 80 else r.text[:77] + "…"
+        sound = str(plan.frame.at[r.index, "sound"]).strip() if "sound" in plan.frame else ""
+        if sound:
+            text = f"🔊 {sound}" + (f" + {text}" if text else "")
+        sound_only = bool(sound) and not r.text
         records.append(
             [
                 r.row,
@@ -69,7 +74,7 @@ def plan_table(plan: BatchPlan, live: dict[int, str] | None = None):
                 r.character.display_name
                 if r.character
                 else str(plan.frame.at[r.index, "character"]),
-                r.language or "?",
+                r.language or ("–" if sound_only else "?"),
                 text,
                 r.fmt,
                 r.channels,
@@ -103,10 +108,21 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
             )
             gr.Markdown(
                 "Columns: **id, character, language, text**, and optionally **format** "
-                "(wav/mp3/ogg), **channels** (mono/stereo) and **emotion**. Works with "
+                "(wav/mp3/ogg), **channels** (mono/stereo), **emotion** and **sound**. Works with "
                 "`.xlsx` `.xlsm` `.xls` `.csv` `.ods`. Running the same file again picks up "
                 "where it stopped."
             )
+            with gr.Accordion("🐮 Animal sounds & effects", open=False):
+                gr.Markdown(
+                    "Put your own sound files (wav, mp3, ogg…) in the **sounds** folder and "
+                    "name one in a **sound** column: `koe` or `dieren/koe`. A row with only a "
+                    "sound becomes `<id>_<sound>.<format>`; a row with a sound **and** text "
+                    "plays the sound, a short pause, then the voiceline."
+                )
+                sound_html = gr.HTML(_sound_list(ctx))
+                with gr.Row():
+                    open_sounds = gr.Button("📂 Open sounds folder", size="sm")
+                    refresh_sounds = gr.Button("🔄 Refresh", size="sm")
             with gr.Row():
                 out_fmt = gr.Radio(
                     [("From sheet", SHEET), ("WAV", "wav"), ("MP3", "mp3"), ("OGG", "ogg")],
@@ -290,6 +306,11 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
     def on_select(path, text, fmt, ch, evt: gr.SelectData):  # Gradio fills evt by type
         return select_row(ctx, path, text, fmt, ch, evt)
 
+    open_sounds.click(lambda: _open_sounds(ctx), None, sound_html, show_progress="hidden",
+                      concurrency_limit=None)  # fmt: skip
+    refresh_sounds.click(lambda: _sound_list(ctx), None, sound_html, show_progress="hidden",
+                         concurrency_limit=None)  # fmt: skip
+
     table.select(
         on_select,
         [source, folder.textbox, *choice],
@@ -444,6 +465,34 @@ def _downloads(plan: BatchPlan) -> tuple[dict, dict]:
 
 
 SHEET = "sheet"  # format/channels radios: use the sheet's own columns
+
+
+SOUNDS_README = """Put your own sound files here (wav, mp3, ogg, flac, m4a...).
+Sub folders are fine. In the spreadsheet, add a column "sound" and type the
+file name without extension, e.g. koe or dieren/koe.
+- Only a sound (no text): the output file is <id>_<sound>.<format>.
+- A sound and text: the sound plays first, then a short pause, then the voiceline.
+Files are brought to the same loudness, format and channels as the voicelines.
+"""
+
+
+def _sound_list(ctx: AppContext) -> str:
+    library = SoundLibrary(ctx.settings.sounds_dir)
+    return html.sound_list([s.name for s in library.sounds], str(ctx.settings.sounds_dir))
+
+
+def _open_sounds(ctx: AppContext) -> str:
+    """Create the sounds folder (with a short how-to) and open it in Explorer."""
+    folder = ctx.settings.sounds_dir
+    readme = folder / "README.txt"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        if not readme.exists():
+            readme.write_text(SOUNDS_README, encoding="utf-8")
+        show_in_folder(readme)
+    except (OSError, ExportFolderError) as exc:
+        gr.Warning(str(exc))
+    return _sound_list(ctx)
 
 
 def _plan(ctx: AppContext, path: str, fmt: str = SHEET, ch: str = SHEET) -> BatchPlan:
