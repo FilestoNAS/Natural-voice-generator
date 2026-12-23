@@ -68,7 +68,55 @@ def synthesize_line(
     audio = np.concatenate(joined) if joined else np.zeros(0, np.float32)
     if audio.size == 0 or not np.isfinite(audio).all():
         raise SynthesisError("engine returned no usable audio")
+    if count_syllables(text, language) <= GHOST_MAX_SYLLABLES:
+        audio = trim_ghost_tail(audio, engine.sample_rate)
     return SynthesisResult(audio=audio, sample_rate=engine.sample_rate, chunks=chunks)
+
+
+# Very short lines ("L", "K", "drie") sometimes get a "ghost voice": the word, a pause,
+# then babble that has nothing to do with the text. A short line has no real pause in
+# it, so everything after the first clear silence is cut off.
+GHOST_MAX_SYLLABLES = 3
+GHOST_GAP_SECONDS = 0.3  # silence that ends the real word
+GHOST_MIN_WORD_SECONDS = 0.1  # the word before it must be at least this long
+_FRAME_SECONDS = 0.02
+_SILENCE_DB = -30.0  # relative to the loudest frame
+
+
+def trim_ghost_tail(audio: np.ndarray, rate: int) -> np.ndarray:
+    """Cut what follows the first silence of GHOST_GAP_SECONDS after the first word,
+    if more sound follows it. Keeps a short natural tail with a fade-out."""
+    frame = max(1, int(rate * _FRAME_SECONDS))
+    count = audio.size // frame
+    if count < 3:
+        return audio
+    frames = audio[: count * frame].reshape(count, frame).astype(np.float64)
+    rms = np.sqrt((frames**2).mean(axis=1))
+    peak = rms.max()
+    if peak <= 0:
+        return audio
+    loud = rms > peak * 10 ** (_SILENCE_DB / 20)
+    voiced = np.flatnonzero(loud)
+    first = int(voiced[0])
+    gap_frames = int(round(GHOST_GAP_SECONDS / _FRAME_SECONDS))
+    word_frames = int(round(GHOST_MIN_WORD_SECONDS / _FRAME_SECONDS))
+    quiet = 0
+    for i in range(first, count):
+        if loud[i]:
+            quiet = 0
+            continue
+        quiet += 1
+        if quiet == gap_frames:
+            gap_start = i - gap_frames + 1
+            if gap_start - first < word_frames or not loud[i + 1 :].any():
+                return audio  # no word before it, or nothing after it: nothing to cut
+            cut = min(audio.size, (gap_start + int(0.12 / _FRAME_SECONDS)) * frame)
+            out = audio[:cut].copy()
+            fade = min(out.size, int(rate * 0.03))
+            if fade:
+                out[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+            return out
+    return audio
 
 
 def _generate_chunks(

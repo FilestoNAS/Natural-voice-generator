@@ -281,7 +281,9 @@ export folder when there is one, else the job folder).
 (prefilled with the line's `spoken_as` or its text) and a recorder (microphone or
 upload; the browser's microphone list picks the external mic). *New take from text*
 or *New take from my recording* makes a take in `<job>/_takes/` with
-`batch.make_take()`; Whisper (if on) compares it with the original text. Nothing
+`batch.make_take()`; Whisper (if on) compares it with the original text. A take from
+text uses the batch's retries (`synthesize_verified`): up to `max_attempts` tries
+until Whisper hears the text and nothing runs away; the best one is shown. Nothing
 changes until **✓ Use this take** (`batch.accept_take()`): it replaces the line's
 file (and the export-folder copy), sets status `done`, check `fixed: spoken as` or
 `fixed: own recording`, and saves `spoken_as`. **↻ Try again** makes another take
@@ -462,6 +464,11 @@ checked with Whisper (`openai/whisper-large-v3-turbo` via transformers, on the G
 `max(4 s, syllables / 1.5 + 2 s)` (`synthesis.runaway_limit`) counts as failed and is
 retried like a Whisper miss, also when the check is off; if every try runs away the
 shortest is kept and `check` says `listen: too long, best of N`.
+**Ghost voices:** a very short line (≤ 3 syllables: "L", "K", "drie") sometimes gets
+the word, a pause, then babble unrelated to the text. A line that short has no real
+pause, so `synthesis.trim_ghost_tail()` cuts everything after the first silence of
+0.3 s (below -30 dB of the loudest 20 ms frame) that follows at least 0.1 s of sound,
+when more sound comes after it; it keeps 0.12 s of tail with a 30 ms fade.
 
 Audio over 30 s (one Whisper window) is transcribed in long-form mode
 (`return_timestamps=True`); without it transformers raises a ValueError.
