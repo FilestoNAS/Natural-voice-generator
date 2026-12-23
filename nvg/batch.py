@@ -35,7 +35,6 @@ from nvg.sheet_io import output_suffix, read_progress, read_sheet, write_progres
 from nvg.synthesis import (
     ENGINE_LOCK,
     SynthesisError,
-    synthesize_line,
     synthesize_verified,
     verify_audio,
 )
@@ -617,12 +616,20 @@ def make_take(
         rate, pace, how, spoken = engine.sample_rate, 1.0, "own recording", ""
     else:
         say = spoken.strip() or row.text
-        result = synthesize_line(engine, row.character, row.language, say, line, settings.text)
+        # Same retries as the batch: a try that runs away or that Whisper doesn't
+        # hear as the text is made again, and the best one is kept.
+        verified = synthesize_verified(engine, verifier, row.character, row.language,
+                                       row.text, line, settings.text, settings.verify,
+                                       spoken=say)  # fmt: skip
         engine.clear_cache()
+        result = verified.result
         audio, rate, how = result.audio, result.sample_rate, "spoken as"
         pace = line_pace(audio, rate, say, row.language, line.pace, line.max_rate)
     heard, passed = "", None
-    if verifier is not None:
+    if recording is None:
+        if verified.verification is not None:
+            heard, passed = verified.verification.heard, verified.verification.passed
+    elif verifier is not None:
         check = verify_audio(verifier, audio, rate, row.language, row.text, settings.verify)
         heard, passed = check.heard, check.passed
     dst = plan.job_dir / "_takes" / f"{row.file_stem}_{uuid.uuid4().hex[:6]}"

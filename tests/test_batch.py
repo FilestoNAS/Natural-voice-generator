@@ -397,3 +397,18 @@ def test_a_locked_progress_sheet_does_not_stop_the_batch(sheet, bank, settings, 
     assert len(events) == len(plan.rows)
     saved = plan_batch(sheet, bank, settings)
     assert all(saved.is_done(r) for r in saved.rows if not r.skip and not r.error)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg on PATH")
+def test_take_from_text_retries_until_whisper_hears_the_line(sheet, bank, settings, engine):
+    from nvg.batch import make_take
+    from nvg.verify import FakeVerifier
+
+    plan = plan_batch(sheet, bank, settings)
+    list(run_batch(plan, engine, settings, export=fake_export))
+    row = plan.rows[0]
+    verifier = FakeVerifier(["ghost words", "ghost words", row.text])
+    engine.requests.clear()
+    take = make_take(plan, row, engine, settings, verifier=verifier, export=fake_export)
+    assert take.passed is True
+    assert len(engine.requests) == 3
