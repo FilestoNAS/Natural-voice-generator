@@ -325,3 +325,53 @@ def test_fixes_made_in_the_app_carry_over_to_an_edited_sheet(tmp_path, bank, set
     assert plan2.frame.loc[0, "check"] == "fixed: spoken as"
     assert plan2.frame.loc[0, "spoken_as"] == "paas-eieren"
     assert [r.text for r in engine.requests] == ["Nieuw."]
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg on PATH")
+def test_a_later_rerun_does_not_hide_a_fix_or_approval(tmp_path, bank, settings, engine):
+    import os
+
+    from nvg.batch import APPROVED, accept_take, approve_line, make_take
+
+    sheet = tmp_path / "lines.csv"
+    # Run A: line 1 fixed with Spoken as, line 2 approved by hand.
+    sheet.write_text("id,character,language,text\n1,tim,nl,paaseieren\n2,tim,nl,Dag.\n")
+    plan_a = plan_batch(sheet, bank, settings)
+    list(run_batch(plan_a, engine, settings, export=fake_export))
+    take = make_take(plan_a, plan_a.rows[0], engine, settings, spoken="paas-eieren",
+                     export=fake_export)  # fmt: skip
+    take.path.write_bytes(b"fixed take")
+    accept_take(plan_a, plan_a.rows[0], take)
+    plan_a.audio_path(plan_a.rows[1]).write_bytes(b"approved take")
+    approve_line(plan_a, plan_a.rows[1])
+    for row in plan_a.rows:  # A's files are older than B's
+        os.utime(plan_a.audio_path(row), (1_000_000_000, 1_000_000_000))
+    bank_clip = plan_a.rows[0].character.reference_audio
+    os.utime(bank_clip, (900_000_000, 900_000_000))
+
+    # Run B: a full re-run of the same lines in another job folder (new, unfixed files).
+    sheet.write_text("id,character,language,text,note\n1,tim,nl,paaseieren,b\n2,tim,nl,Dag.,b\n")
+    plan_b = plan_batch(sheet, bank, settings)
+    for row in plan_b.rows:
+        row.status = ""
+    plan_b.frame["status"] = ""
+    earlier_b = {}
+    from nvg import batch as batch_mod
+
+    real = batch_mod.earlier_lines
+    batch_mod.earlier_lines = lambda *a, **k: earlier_b  # force B to render
+    try:
+        list(run_batch(plan_b, engine, settings, export=fake_export))
+    finally:
+        batch_mod.earlier_lines = real
+
+    # Sheet C: edited again. A's fix and approval must win over B's newer files.
+    sheet.write_text("id,character,language,text,note\n1,tim,nl,paaseieren,c\n"
+                     "2,tim,nl,Dag.,c\n")  # fmt: skip
+    plan_c = plan_batch(sheet, bank, settings)
+    events = list(run_batch(plan_c, engine, settings, export=fake_export))
+    assert [e.status for e in events] == ["reused", "reused"]
+    assert plan_c.audio_path(plan_c.rows[0]).read_bytes() == b"fixed take"
+    assert plan_c.audio_path(plan_c.rows[1]).read_bytes() == b"approved take"
+    assert plan_c.frame.loc[0, "check"] == "fixed: spoken as"
+    assert plan_c.frame.loc[1, "check"] == APPROVED
