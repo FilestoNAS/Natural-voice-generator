@@ -45,6 +45,7 @@ class VerifySettings:
 class PathSettings:
     voices_dir: str = "voices"
     output_dir: str = "output"
+    sounds_dir: str = "sounds"  # your own sound files (animal sounds, effects)
 
 
 @dataclass
@@ -70,6 +71,10 @@ class Settings:
     @property
     def output_dir(self) -> Path:
         return self._resolve(self.paths.output_dir)
+
+    @property
+    def sounds_dir(self) -> Path:
+        return self._resolve(self.paths.sounds_dir)
 
     def _resolve(self, value: str) -> Path:
         path = Path(value)

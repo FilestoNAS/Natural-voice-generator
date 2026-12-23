@@ -269,3 +269,14 @@ def recording(device: str) -> str:
         f'<div class="nvg-rec">● Recording from <b>{escape(device)}</b>… say the line, then '
         "press ⏹ Stop + make take.</div>"
     )
+
+
+def sound_list(names: list[str], folder: str) -> str:
+    """The sound files the sheet's "sound" column can use."""
+    if not names:
+        return (
+            f'<div class="nvg-sounds empty">No sounds yet. Put files (wav, mp3, ogg…) in '
+            f"<code>{escape(folder)}</code>, then click Refresh.</div>"
+        )
+    chips = "".join(f"<span>{escape(n)}</span>" for n in names)
+    return f'<div class="nvg-sounds"><b>{len(names)} sounds</b><div>{chips}</div></div>'

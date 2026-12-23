@@ -29,6 +29,8 @@ max_wer = 0.15
 [paths]
 voices_dir = "voices"
 output_dir = "output"
+# Your own sound files (animal sounds, effects) for the sheet's "sound" column
+sounds_dir = "sounds"
 
 [ui]
 host = "127.0.0.1"
