@@ -19,9 +19,11 @@ from nvg.batch import (
     approve_line,
     build_zip,
     copy_results,
+    earlier_lines,
     flagged_rows,
     make_take,
     plan_batch,
+    reusable_count,
     run_batch,
 )
 from nvg.export_folder import ExportFolderError, resolve_export_folder, show_in_folder
@@ -475,6 +477,15 @@ def load_sheet(ctx: AppContext, path: str | None, fmt: str = SHEET, ch: str = SH
         gr.Warning("FFmpeg is missing, so the batch can't run yet.")
     elif s["already_done"] and not s["to_generate"]:
         gr.Info("Every row is already done. Download the results below.")
+    elif s["to_generate"]:
+        earlier = earlier_lines(ctx.settings.output_dir, exclude=plan.job_dir)
+        reuse = reusable_count(plan, earlier)
+        if reuse:
+            gr.Info(
+                f"{reuse} of {s['to_generate']} lines to do already exist from an earlier run "
+                "and will be reused. Only the other "
+                f"{s['to_generate'] - reuse} are generated."
+            )
     download_updates = _downloads(plan) if s["already_done"] else _NO_DOWNLOADS
     return [
         path,

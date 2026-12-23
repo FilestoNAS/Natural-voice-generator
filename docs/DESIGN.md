@@ -360,7 +360,10 @@ the same line in every earlier job folder in `output/` (`earlier_lines()`): same
 name (id, voice, language, format), same `text`, `spoken_as` and emotion, status
 `done`, file present. It is copied in with its `check`/`heard` (event status
 `reused`), unless the voice's reference clip is newer than the old file or the channel
-count differs. Only new or changed lines are generated.
+count differs. Only new or changed lines are generated. Old job folders are only
+read, never changed. On upload a message says how many lines will be reused
+(`reusable_count()`). Profile setting changes (exaggeration etc.) are not detected:
+change the reference clip's date or clear the status to force a line.
 
 Supported files: `.xlsx`, `.xlsm` (openpyxl), `.xls` (xlrd), `.csv`
 (auto-detects `,` or `;` and UTF-8 or Windows-1252), `.ods` (odfpy). The first

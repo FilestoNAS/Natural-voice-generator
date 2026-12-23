@@ -1,3 +1,3 @@
 """Natural Voice Generator core package (no Gradio imports outside nvg.ui)."""
 
-__version__ = "0.21.0"
+__version__ = "0.22.0"
