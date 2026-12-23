@@ -42,7 +42,8 @@ your own PC; nothing is sent online.
   **Animal sounds:** put your own sound files in the `sounds` folder (*🐮 Animal
   sounds & effects* → *Open sounds folder*) and type a name like `koe` in a `sound`
   column. Only a sound gives `<id>_koe.ogg`; a sound plus text plays the sound first,
-  then the voiceline.
+  then the voiceline. Type `na` (or `after`) in a `positie` column for the line first:
+  "Wie zegt…" and then the cow.
   `python create_sample_excel.py` makes a
   sample sheet.
 

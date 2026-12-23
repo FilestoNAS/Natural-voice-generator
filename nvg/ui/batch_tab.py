@@ -65,7 +65,10 @@ def plan_table(plan: BatchPlan, live: dict[int, str] | None = None):
         text = r.text if len(r.text) <= 80 else r.text[:77] + "…"
         sound = str(plan.frame.at[r.index, "sound"]).strip() if "sound" in plan.frame else ""
         if sound:
-            text = f"🔊 {sound}" + (f" + {text}" if text else "")
+            if r.sound_after and text:
+                text = f"{text} + 🔊 {sound}"
+            else:
+                text = f"🔊 {sound}" + (f" + {text}" if text else "")
         sound_only = bool(sound) and not r.text
         records.append(
             [
@@ -117,7 +120,8 @@ def build_batch_tab(ctx: AppContext, folder_saved: gr.BrowserState) -> FolderPic
                     "Put your own sound files (wav, mp3, ogg…) in the **sounds** folder and "
                     "name one in a **sound** column: `koe` or `dieren/koe`. A row with only a "
                     "sound becomes `<id>_<sound>.<format>`; a row with a sound **and** text "
-                    "plays the sound, a short pause, then the voiceline."
+                    "plays the sound, a short pause, then the voiceline. Put `after` in a "
+                    "**sound_position** column for the line first: *Wie zegt …* 🐮."
                 )
                 sound_html = gr.HTML(_sound_list(ctx))
                 with gr.Row():

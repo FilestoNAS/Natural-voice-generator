@@ -344,6 +344,7 @@ Columns (header names case-insensitive, order free):
 | `file` | no | written by the app: the audio file name | empty |
 | `spoken_as` | no | respelling to generate from, e.g. `paas-ei-jeren` (aliases `uitspraak`, `fonetisch`, `phonetic`, `prononciation`) | empty |
 | `sound` | no | own sound file in `sounds/` (`koe`, `dieren/koe`, `koe.wav`; aliases `geluid`, `son`, `bruit`, `sfx`, `dierengeluid`) | empty |
+| `sound_position` | no | `before` (`voor`, `avant`) or `after` (`na`, `après`): where the sound goes around the line (aliases `positie`, `position`, `sound_at`, `plaats`) | `before` |
 
 **Own sounds** (`nvg/sounds.py`, `SoundLibrary`): the user's sound files (animal
 sounds, effects) live in `paths.sounds_dir` (default `sounds/`, git-ignored, sub
@@ -354,9 +355,10 @@ row error with a "did you mean" hint. A row with a sound and no text is a sound 
 voice columns), the file is `<id>_<sound>[_<language>].<format>`, decoded by FFmpeg
 at 44.1 kHz and exported like a voiceline (loudness, format, channels); no Whisper
 check, `check` stays empty. A row with a sound and text plays the sound, 0.3 s of
-silence, then the voiceline (`batch.with_sound()`, also for takes); Whisper checks
-only the voice, and the pace slow-down applies to the whole file. The sound name is
-part of the reuse key. Batch tab: *🐮 Animal sounds & effects* lists the sounds and
+silence, then the voiceline, or with `sound_position` `after` the voiceline first
+("Wie zegt …" then the cow; `batch.with_sound()`, also for takes); Whisper checks
+only the voice, and the pace slow-down applies to the whole file. The sound name and position
+are part of the reuse key. Batch tab: *🐮 Animal sounds & effects* lists the sounds and
 opens the folder (created with a `README.txt` on first use).
 
 When `spoken_as` is filled, the engine reads that text, while the Whisper check and

@@ -72,3 +72,36 @@ def test_sound_rows_are_exported_and_sound_plays_before_the_line(tmp_path, bank,
     voice_only = exported["s3_tim_nl"]
     assert exported["s2_tim_nl"] > voice_only + 0.5 + 0.25  # sound + pause + voice
     assert plan.frame.loc[0, "check"] == ""
+
+
+def test_sound_position_values():
+    from nvg.batch import normalize_sound_position
+
+    assert normalize_sound_position("") == (False, None)
+    assert normalize_sound_position("Na") == (True, None)
+    assert normalize_sound_position("après") == (True, None)
+    assert normalize_sound_position("voor") == (False, None)
+    after, warning = normalize_sound_position("midden")
+    assert after is False and "unknown sound_position" in warning
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg on PATH")
+def test_sound_after_the_line(tmp_path, bank, settings):
+    from nvg.batch import with_sound
+
+    _write_sound(settings.sounds_dir / "koe.wav", seconds=0.5)
+    sheet = tmp_path / "after.csv"
+    sheet.write_text(
+        "id,character,language,text,sound,positie\n"
+        "q1,tim,nl,Wie zegt,koe,na\n"
+        "q2,tim,nl,Wie zegt,koe,\n"
+    )
+    plan = plan_batch(sheet, bank, settings)
+    after, before = plan.rows
+    assert after.sound_after and not before.sound_after
+    voice = np.ones(24000, np.float32)  # 1 s of "voice" at 24 kHz
+    ffmpeg = shutil.which("ffmpeg")
+    mixed = with_sound(after, voice, 24000, ffmpeg)
+    assert np.all(mixed[:24000] == 1.0)  # the line comes first
+    assert mixed.size == pytest.approx(24000 * 1.8, abs=50)  # voice + 0.3 s + 0.5 s sound
+    assert np.all(with_sound(before, voice, 24000, ffmpeg)[-24000:] == 1.0)
