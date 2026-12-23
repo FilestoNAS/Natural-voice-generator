@@ -350,20 +350,22 @@ class EarlierLine:
     path: Path
     check: str
     heard: str
+    spoken: str = ""  # spoken_as used for it (a "Spoken as" fix), "" when none
 
 
-def _line_key(file_name: str, text: object, spoken: object, emotion: object) -> tuple:
-    def norm(value: object) -> str:
-        value = "" if value is None else str(value)
-        return "" if value.lower() == "nan" else clean_text(value)
+def _norm(value: object) -> str:
+    value = "" if value is None else str(value)
+    return "" if value.lower() == "nan" else clean_text(value)
 
-    return (file_name.lower(), norm(text), norm(spoken), norm(emotion).lower())
+
+def _line_key(file_name: str, text: object, emotion: object) -> tuple:
+    return (file_name.lower(), _norm(text), _norm(emotion).lower())
 
 
 def earlier_lines(output_dir: Path, exclude: Path | None = None) -> dict[tuple, EarlierLine]:
     """Finished lines of every earlier run in output_dir, so an edited sheet (a new job
     folder) can reuse them. Keyed by file name (id, voice, language, format) + text +
-    spoken_as + emotion; the newest file wins."""
+    emotion; the newest file wins (so hand fixes made in the app carry over)."""
     found: dict[tuple, tuple[float, EarlierLine]] = {}
     if not output_dir.is_dir():
         return {}
@@ -386,9 +388,10 @@ def earlier_lines(output_dir: Path, exclude: Path | None = None) -> dict[tuple, 
                     mtime = path.stat().st_mtime
                 except OSError:
                     continue
-                key = _line_key(name, rec.get("text"), rec.get("spoken_as"), rec.get("emotion"))
+                key = _line_key(name, rec.get("text"), rec.get("emotion"))
                 line = EarlierLine(path, str(rec.get("check", "") or ""),
-                                   str(rec.get("heard", "") or ""))  # fmt: skip
+                                   str(rec.get("heard", "") or ""),
+                                   _norm(rec.get("spoken_as")))  # fmt: skip
                 if key not in found or mtime > found[key][0]:
                     found[key] = (mtime, line)
     return {key: line for key, (_, line) in found.items()}
@@ -399,9 +402,13 @@ def _earlier_match(
 ) -> EarlierLine | None:
     if row.error or row.skip or row.character is None or not earlier:
         return None
-    key = _line_key(plan.audio_path(row).name, row.text, row.spoken, row.emotion)
+    key = _line_key(plan.audio_path(row).name, row.text, row.emotion)
     line = earlier.get(key)
     if line is None:
+        return None
+    # A fix made in the app (Spoken as, own recording, approval) carries over, unless
+    # the sheet now asks for another respelling of its own.
+    if row.spoken and row.spoken != line.spoken:
         return None
     try:
         if row.character.reference_audio.stat().st_mtime > line.path.stat().st_mtime:
@@ -441,6 +448,9 @@ def reuse_line(plan: BatchPlan, row: PlannedRow, earlier: dict[tuple, EarlierLin
     plan.frame.at[row.index, "file"] = dst.name
     plan.frame.at[row.index, "check"] = line.check
     plan.frame.at[row.index, "heard"] = line.heard
+    if line.spoken and not row.spoken:
+        plan.frame.at[row.index, "spoken_as"] = line.spoken
+        row.spoken = line.spoken
     return True
 
 

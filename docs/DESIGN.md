@@ -357,9 +357,11 @@ whose file doesn't exist in the new format are generated again.
 by Excel, or the downloaded *updated sheet* dropped instead of the original) has a new
 content hash and so a new job folder. Before generating a row, `run_batch` looks for
 the same line in every earlier job folder in `output/` (`earlier_lines()`): same file
-name (id, voice, language, format), same `text`, `spoken_as` and emotion, status
-`done`, file present. It is copied in with its `check`/`heard` (event status
-`reused`), unless the voice's reference clip is newer than the old file or the channel
+name (id, voice, language, format), same `text` and emotion, status `done`, file
+present. Hand fixes made in the app carry over: the file is the accepted take, and
+`check` (`fixed: spoken as`, `fixed: own recording`, `ok: approved by you`), `heard`
+and the app's `spoken_as` are copied with it (event status `reused`). A line is not
+reused when the new sheet has its own, different `spoken_as`, unless the voice's reference clip is newer than the old file or the channel
 count differs. Only new or changed lines are generated. Old job folders are only
 read, never changed. On upload a message says how many lines will be reused
 (`reusable_count()`). Profile setting changes (exaggeration etc.) are not detected:
