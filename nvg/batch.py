@@ -73,7 +73,8 @@ class PlannedRow:
     emotion: str
     file_stem: str
     spoken: str = ""  # optional 'spoken_as' respelling used for generation
-    sound: Path | None = None  # own sound file (sound column), played before the line
+    sound: Path | None = None  # own sound file (sound column)
+    sound_after: bool = False  # sound_position "after": the line first, then the sound
     error: str | None = None
     skip: str | None = None  # e.g. "empty text"
     warnings: list[str] = field(default_factory=list)
@@ -242,6 +243,8 @@ def _plan_row(
             sound = found
     text = clean_text(record["text"])
     sound_only = bool(sound_name) and not text  # just the sound, no voiceline
+    sound_after, w = normalize_sound_position(record.get("sound_position"))
+    warnings += [w] if w and sound_name else []
 
     language: str | None = None
     raw_language = str(record["language"]).strip()
@@ -302,6 +305,7 @@ def _plan_row(
         file_stem=stem,
         spoken=spoken,
         sound=sound.path if sound else None,
+        sound_after=sound_after,
         error=error,
         skip=skip,
         warnings=warnings,
@@ -447,7 +451,10 @@ def earlier_lines(output_dir: Path, exclude: Path | None = None) -> EarlierLines
                     mtime = path.stat().st_mtime
                 except OSError:
                     continue
-                key = _line_key(name, rec.get("text"), rec.get("emotion"), rec.get("sound"))
+                sound = _norm(rec.get("sound"))
+                if sound and normalize_sound_position(rec.get("sound_position"))[0]:
+                    sound = f"{sound}@after"
+                key = _line_key(name, rec.get("text"), rec.get("emotion"), sound)
                 line = EarlierLine(path, str(rec.get("check", "") or ""),
                                    str(rec.get("heard", "") or ""),
                                    _norm(rec.get("spoken_as")))  # fmt: skip
@@ -462,6 +469,8 @@ def _earlier_match(plan: BatchPlan, row: PlannedRow, earlier: EarlierLines) -> E
     if row.error or row.skip or row.character is None or not earlier:
         return None
     sound = plan.frame.at[row.index, "sound"] if "sound" in plan.frame.columns else ""
+    if sound and row.sound_after:
+        sound = f"{sound}@after"
     key = _line_key(plan.audio_path(row).name, row.text, row.emotion, sound)
     for line in earlier.get(key, []):
         if _usable(row, line):
@@ -539,13 +548,33 @@ SOUND_RATE = 44100
 SOUND_GAP_SECONDS = 0.3  # silence between a row's sound and its voiceline
 
 
+_BEFORE = {"", "before", "voor", "vooraf", "eerst", "avant", "start", "begin"}
+_AFTER = {"after", "na", "achter", "achteraf", "daarna", "erna", "après", "apres", "end",
+          "einde", "eind", "fin"}  # fmt: skip
+
+
+def normalize_sound_position(value: object) -> tuple[bool, str | None]:
+    """sound_position cell → (after?, warning). Empty means before the line."""
+    text = "" if value is None else str(value).strip().lower()
+    if text == "nan":
+        text = ""
+    if text in _AFTER:
+        return True, None
+    if text in _BEFORE:
+        return False, None
+    return False, f"unknown sound_position '{value}', using before (use before or after)"
+
+
 def with_sound(row: PlannedRow, audio: np.ndarray, rate: int, ffmpeg: str) -> np.ndarray:
-    """The row's own sound (if any), a short pause, then the voiceline."""
+    """The row's own sound (if any) and the voiceline with a short pause between them:
+    sound first, or with sound_position "after" the line first ("Wie zegt … [boe]")."""
     if row.sound is None:
         return audio
-    sound = decode_audio(row.sound, ffmpeg, rate)
+    sound = decode_audio(row.sound, ffmpeg, rate).astype(np.float32)
     gap = np.zeros(int(rate * SOUND_GAP_SECONDS), np.float32)
-    return np.concatenate([sound.astype(np.float32), gap, np.asarray(audio, np.float32)])
+    voice = np.asarray(audio, np.float32)
+    parts = [voice, gap, sound] if row.sound_after else [sound, gap, voice]
+    return np.concatenate(parts)
 
 
 def _process_row(
