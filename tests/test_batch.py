@@ -289,3 +289,14 @@ def test_no_reuse_after_the_voice_clip_changed(tmp_path, bank, settings, engine)
     events = list(run_batch(plan_batch(sheet, bank, settings), engine, settings,
                             export=fake_export))  # fmt: skip
     assert [e.status for e in events] == ["done", "done"]
+
+
+def test_reusable_count_before_starting(tmp_path, bank, settings, engine):
+    from nvg.batch import earlier_lines, reusable_count
+
+    sheet = tmp_path / "lines.csv"
+    sheet.write_text("id,character,language,text\n1,tim,nl,Hallo.\n2,tim,nl,Dag.\n")
+    list(run_batch(plan_batch(sheet, bank, settings), engine, settings, export=fake_export))
+    sheet.write_text("id,character,language,text\n2,tim,nl,Dag.\n1,tim,nl,Hallo!\n")  # reordered
+    plan = plan_batch(sheet, bank, settings)
+    assert reusable_count(plan, earlier_lines(settings.output_dir, exclude=plan.job_dir)) == 1
