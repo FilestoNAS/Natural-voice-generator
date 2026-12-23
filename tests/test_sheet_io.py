@@ -115,3 +115,26 @@ def test_progress_write_gives_a_clear_error_when_the_file_stays_locked(tmp_path,
     with pytest.raises(PermissionError, match="open in Excel"):
         sheet_io.write_progress(pd.DataFrame({"id": ["1"]}), tmp_path / "p.csv")
     assert not list(tmp_path.glob(".progress_*"))
+
+
+def test_snapshot_follows_edits_of_the_original(tmp_path):
+    import pytest
+
+    from nvg.sheet_io import SheetError, read_sheet, snapshot_sheet
+
+    original = tmp_path / "pc" / "Stem.csv"
+    original.parent.mkdir()
+    original.write_text("id,character,language,text\n1,tim,nl,Dag.\n")
+    out = tmp_path / "output"
+    first = snapshot_sheet(original, out)
+    assert first.name == "Stem.csv" and first != original
+    assert snapshot_sheet(original, out) == first  # same content, same copy
+    original.write_text("id,character,language,text\n1,tim,nl,Dag.\n2,tim,nl,Hoi.\n")
+    second = snapshot_sheet(original, out)
+    assert second != first and len(read_sheet(second)) == 2
+    assert len(read_sheet(first)) == 1  # the earlier copy is untouched
+    with pytest.raises(SheetError, match="file not found"):
+        snapshot_sheet(tmp_path / "nope.xlsx", out)
+    (tmp_path / "x.txt").write_text("a")
+    with pytest.raises(SheetError, match="unsupported"):
+        snapshot_sheet(tmp_path / "x.txt", out)

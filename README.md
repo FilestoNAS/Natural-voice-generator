@@ -32,7 +32,8 @@ your own PC; nothing is sent online.
   `id, character, language, text` (optional: `format, channels, emotion`). Check the
   summary, click *Start*, then download the zip and the updated sheet. Running the same
   file again continues where it stopped; after editing the sheet, lines that
-  didn't change are reused from the earlier run. Click a line in the table to copy its ID or
+  didn't change are reused from the earlier run. Open the sheet with *Open…* instead of
+  dropping it, then after saving changes in Excel click *🔄 Reload after editing in Excel*. Click a line in the table to copy its ID or
   file name, listen to it, or open it in Explorer with *Show in folder*.
   Wrong pronunciation? Open *Fix pronunciation*, write the line the way it must sound
   (e.g. `paas-ei-jeren`) or record it yourself with your mic, then *✓ Use this take*

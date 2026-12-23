@@ -388,6 +388,14 @@ read, never changed. On upload a message says how many lines will be reused
 (`reusable_count()`). Profile setting changes (exaggeration etc.) are not detected:
 change the reference clip's date or clear the status to force a line.
 
+**Open from this PC / Reload:** a dropped file is a browser upload (a copy in a temp
+folder), so edits made later in Excel can't be seen. Under the drop zone a path field
+with **Open…** (`export_folder.pick_sheet()`, Tk file dialog in a child process) and
+**🔄 Reload after editing in Excel** load the sheet from its real path. Each load copies
+it to `output/_sheets/<sha256[:8]>/<name>` (`sheet_io.snapshot_sheet()`), so a run
+reads a file that doesn't change under it and the original is never written. A changed
+sheet gets a new job folder, and finished lines are reused (see above).
+
 Supported files: `.xlsx`, `.xlsm` (openpyxl), `.xls` (xlrd), `.csv`
 (auto-detects `,` or `;` and UTF-8 or Windows-1252), `.ods` (odfpy). The first
 sheet is used unless one is named `voicelines`. The updated sheet is always

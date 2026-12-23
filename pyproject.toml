@@ -1,6 +1,6 @@
 [project]
 name = "natural-voice-generator"
-version = "0.28.1"
+version = "0.29.0"
 requires-python = ">=3.11"
 
 [tool.ruff]

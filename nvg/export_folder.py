@@ -95,6 +95,51 @@ def pick_folder(initial: str | None = None, timeout: float = 600) -> str | None:
     return str(Path(chosen)) if chosen else None
 
 
+_FILE_PICKER = r"""
+import sys, tkinter
+from tkinter import filedialog
+root = tkinter.Tk()
+root.withdraw()
+root.attributes("-topmost", True)
+root.update()
+chosen = filedialog.askopenfilename(
+    parent=root, initialdir=sys.argv[1] or None, title="Open a spreadsheet",
+    filetypes=[("Spreadsheets", "*.xlsx *.xlsm *.xls *.csv *.ods"), ("All files", "*.*")],
+)
+root.destroy()
+sys.stdout.write(chosen or "")
+"""
+
+
+def pick_sheet(initial: str | None = None, timeout: float = 600) -> str | None:
+    """Show the system "open file" dialog for a spreadsheet. None when cancelled.
+
+    Raises ExportFolderError when no dialog can be shown."""
+    start = (initial or "").strip().strip('"')
+    if start:
+        start_path = Path(start)
+        start = str(start_path if start_path.is_dir() else start_path.parent)
+        if not Path(start).is_dir():
+            start = ""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", _FILE_PICKER, start],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            creationflags=flags,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ExportFolderError("The file window could not be opened.") from exc
+    if result.returncode != 0:
+        raise ExportFolderError(
+            "The file window could not be opened. Type or paste the file path instead."
+        )
+    chosen = result.stdout.strip()
+    return str(Path(chosen)) if chosen else None
+
+
 def show_in_folder(path: Path) -> None:
     """Open the system file browser with `path` selected (or its folder).
 
