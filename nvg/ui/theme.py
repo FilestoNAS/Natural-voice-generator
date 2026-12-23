@@ -148,6 +148,11 @@ footer { display: none !important; }
 .nvg-version { margin: 2px 0 0; font-size: .75rem; opacity: .65;
   font-family: ui-monospace, Consolas, monospace; }
 .nvg-rec { color: #dc2626; font-weight: 600; padding: 4px 2px; }
+.nvg-sounds { font-size: .85rem; }
+.nvg-sounds.empty { color: var(--body-text-color-subdued); }
+.nvg-sounds div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.nvg-sounds span { padding: 2px 10px; border-radius: 999px;
+  background: var(--background-fill-secondary); border: 1px solid var(--border-color-primary); }
 .nvg-queue { border: 1px solid var(--color-accent); border-radius: 10px;
   padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
 .nvg-queue.done { border-color: #16a34a; }
