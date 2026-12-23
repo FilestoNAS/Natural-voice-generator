@@ -72,3 +72,46 @@ def test_write_progress_roundtrip(tmp_path):
     assert list(back["status"]) == ["done", "error: x"]
     assert "_row" not in pd.read_excel(dst).columns
     assert not list(dst.parent.glob(".progress_*"))  # no temp files left
+
+
+def test_progress_write_retries_while_the_file_is_held(tmp_path, monkeypatch):
+    import os
+
+    import pandas as pd
+
+    from nvg import sheet_io
+
+    dst = tmp_path / "p.csv"
+    calls = []
+    real = os.replace
+
+    def flaky(src, target):
+        calls.append(1)
+        if len(calls) < 3:  # Windows: a reader still has the file open
+            raise PermissionError(13, "in use")
+        return real(src, target)
+
+    monkeypatch.setattr(sheet_io.os, "replace", flaky)
+    frame = pd.DataFrame(
+        {"id": ["1"], "character": ["tim"], "language": ["nl"], "text": ["Dag."],
+         "status": ["done"]}
+    )  # fmt: skip
+    sheet_io.write_progress(frame, dst)
+    assert len(calls) == 3
+    assert sheet_io.read_progress(dst).loc[0, "status"] == "done"
+
+
+def test_progress_write_gives_a_clear_error_when_the_file_stays_locked(tmp_path, monkeypatch):
+    import pandas as pd
+    import pytest
+
+    from nvg import sheet_io
+
+    def locked(src, target):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(sheet_io.os, "replace", locked)
+    monkeypatch.setattr(sheet_io, "_RETRY_SECONDS", 0.2)
+    with pytest.raises(PermissionError, match="open in Excel"):
+        sheet_io.write_progress(pd.DataFrame({"id": ["1"]}), tmp_path / "p.csv")
+    assert not list(tmp_path.glob(".progress_*"))

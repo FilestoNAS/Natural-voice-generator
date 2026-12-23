@@ -31,7 +31,7 @@ from nvg.export_folder import copy_into
 from nvg.languages import LanguageError, normalize_language
 from nvg.pacing import line_pace
 from nvg.settings import Settings
-from nvg.sheet_io import output_suffix, read_sheet, write_progress
+from nvg.sheet_io import output_suffix, read_progress, read_sheet, write_progress
 from nvg.synthesis import (
     ENGINE_LOCK,
     SynthesisError,
@@ -160,7 +160,7 @@ def plan_batch(
     job_dir = job_dir_for(source, settings.output_dir)
     progress_path = job_dir / f"{safe_filename(source.stem, 60)}_progress{output_suffix(source)}"
     if progress_path.exists():
-        previous = read_sheet(progress_path)
+        previous = read_progress(progress_path)
         same_rows = len(previous) == len(frame) and list(previous["id"]) == list(frame["id"])
     else:
         same_rows = False
@@ -305,13 +305,24 @@ def run_batch(
     total = len(plan.rows)
     write_progress(plan.frame, plan.progress_path)
     earlier = earlier_lines(settings.output_dir, exclude=plan.job_dir)
+    unsaved = False
+
+    def save() -> None:
+        # A progress sheet that can't be written right now (held open by Excel or a
+        # virus scanner) never stops the batch: the next row writes it again.
+        nonlocal unsaved
+        try:
+            write_progress(plan.frame, plan.progress_path)
+            unsaved = False
+        except OSError:
+            unsaved = True
 
     for position, row in enumerate(plan.rows, start=1):
         if stop is not None and stop.is_set():
             break
         started = time.perf_counter()
         if not plan.is_done(row) and reuse_line(plan, row, earlier):
-            write_progress(plan.frame, plan.progress_path)
+            save()
             if export_folder is not None:
                 with contextlib.suppress(OSError):
                     copy_into(plan.audio_path(row), export_folder)
@@ -325,7 +336,7 @@ def run_batch(
                 continue
             passed = _recheck_existing(plan, row, verifier, settings, ffmpeg)
             if passed:
-                write_progress(plan.frame, plan.progress_path)
+                save()
                 yield BatchEvent(position, total, row, "checked ok",
                                  time.perf_counter() - started, check="ok")  # fmt: skip
                 continue
@@ -336,11 +347,13 @@ def run_batch(
             if export_folder is not None:
                 with contextlib.suppress(OSError):  # copy_results reports it at the end
                     copy_into(plan.audio_path(row), export_folder)
-        write_progress(plan.frame, plan.progress_path)
+        save()
         engine.clear_cache()
         check = str(plan.frame.at[row.index, "check"]) if status == DONE else ""
         yield BatchEvent(position, total, row, status, time.perf_counter() - started,
                          check=check)  # fmt: skip
+    if unsaved:  # last chance; this one reports the error
+        write_progress(plan.frame, plan.progress_path)
 
 
 @dataclass(frozen=True)
@@ -393,7 +406,7 @@ def earlier_lines(output_dir: Path, exclude: Path | None = None) -> EarlierLines
             if progress.name.endswith(".part"):
                 continue
             try:
-                frame = read_sheet(progress)
+                frame = read_progress(progress)
             except Exception:  # noqa: BLE001 - an unreadable old sheet is just skipped
                 continue
             for _, rec in frame.iterrows():

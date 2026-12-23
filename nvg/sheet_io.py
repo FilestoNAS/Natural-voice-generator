@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import os
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -105,6 +107,33 @@ def output_suffix(source: Path) -> str:
     return ".csv" if source.suffix.lower() == ".csv" else ".xlsx"
 
 
+# Progress sheets are written by the batch thread and read by UI clicks (table rows,
+# fix queue) at the same time. On Windows a file that is open for reading can't be
+# replaced, and a file being replaced can't be opened, so both sides share this lock
+# and retry briefly when another program (Excel, a virus scanner) holds the file.
+PROGRESS_LOCK = threading.RLock()
+_RETRY_SECONDS = 5.0
+
+
+def _retry(action, what: str):
+    deadline = time.monotonic() + _RETRY_SECONDS
+    while True:
+        try:
+            return action()
+        except PermissionError as exc:
+            if time.monotonic() >= deadline:
+                raise PermissionError(
+                    f"{what} is in use by another program (is it open in Excel?)"
+                ) from exc
+            time.sleep(0.1)
+
+
+def read_progress(path: Path) -> pd.DataFrame:
+    """Read a progress sheet that the batch may be writing right now."""
+    with PROGRESS_LOCK:
+        return _retry(lambda: read_sheet(path), path.name)
+
+
 def write_progress(frame: pd.DataFrame, dst: Path) -> None:
     """Atomically write the sheet (temp file + rename) so a crash never corrupts it."""
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -123,7 +152,8 @@ def write_progress(frame: pd.DataFrame, dst: Path) -> None:
                     width = 80 if column == "text" else max(10, len(str(column)) + 2)
                     sheet.column_dimensions[sheet.cell(1, idx).column_letter].width = width
                 sheet.freeze_panes = "A2"
-        os.replace(tmp, dst)
+        with PROGRESS_LOCK:
+            _retry(lambda: os.replace(tmp, dst), dst.name)
     finally:
         if tmp.exists():
             tmp.unlink()

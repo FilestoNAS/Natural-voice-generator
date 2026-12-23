@@ -382,7 +382,12 @@ Batch flow:
 3. For each row: skip if `status == done` **and** its audio file exists;
    otherwise generate → export → write `status` (`done`, `skipped: empty text`,
    `error: <reason>`) and save the progress sheet immediately (written to a
-   temp file then renamed, so a crash never corrupts it).
+   temp file then renamed, so a crash never corrupts it). Reads and writes of
+   progress sheets share one lock (`PROGRESS_LOCK`, `read_progress()`), because on
+   Windows an open file can't be replaced: clicking a table row during a run reads
+   the sheet. A rename that still fails (Excel holding the file) is retried for 5 s;
+   if it keeps failing the batch goes on and the next row saves again. Only the
+   final save reports the error.
 4. When finished (or stopped), build `voicelines_<job>.zip` with all audio plus
    the updated sheet.
 

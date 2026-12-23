@@ -375,3 +375,25 @@ def test_a_later_rerun_does_not_hide_a_fix_or_approval(tmp_path, bank, settings,
     assert plan_c.audio_path(plan_c.rows[1]).read_bytes() == b"approved take"
     assert plan_c.frame.loc[0, "check"] == "fixed: spoken as"
     assert plan_c.frame.loc[1, "check"] == APPROVED
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg on PATH")
+def test_a_locked_progress_sheet_does_not_stop_the_batch(sheet, bank, settings, engine,
+                                                         monkeypatch):  # fmt: skip
+    from nvg import batch as batch_mod
+
+    real = batch_mod.write_progress
+    calls = []
+
+    def flaky(frame, dst):
+        calls.append(1)
+        if len(calls) == 2:  # the save after row 1 fails (file held by another reader)
+            raise PermissionError(13, "in use")
+        return real(frame, dst)
+
+    monkeypatch.setattr(batch_mod, "write_progress", flaky)
+    plan = plan_batch(sheet, bank, settings)
+    events = list(run_batch(plan, engine, settings, export=fake_export))
+    assert len(events) == len(plan.rows)
+    saved = plan_batch(sheet, bank, settings)
+    assert all(saved.is_done(r) for r in saved.rows if not r.skip and not r.error)
