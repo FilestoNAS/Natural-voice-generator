@@ -394,31 +394,45 @@ def earlier_lines(output_dir: Path, exclude: Path | None = None) -> dict[tuple, 
     return {key: line for key, (_, line) in found.items()}
 
 
-def reuse_line(plan: BatchPlan, row: PlannedRow, earlier: dict[tuple, EarlierLine]) -> bool:
-    """Copy a matching line from an earlier run instead of generating it again.
-
-    Not reused when the voice's reference clip is newer than the old file (the voice
-    changed) or the old file has the wrong number of channels."""
+def _earlier_match(
+    plan: BatchPlan, row: PlannedRow, earlier: dict[tuple, EarlierLine]
+) -> EarlierLine | None:
     if row.error or row.skip or row.character is None or not earlier:
-        return False
-    dst = plan.audio_path(row)
-    key = _line_key(dst.name, row.text, row.spoken, row.emotion)
+        return None
+    key = _line_key(plan.audio_path(row).name, row.text, row.spoken, row.emotion)
     line = earlier.get(key)
     if line is None:
-        return False
+        return None
     try:
         if row.character.reference_audio.stat().st_mtime > line.path.stat().st_mtime:
-            return False
+            return None  # the voice's clip changed after this line was made
     except OSError:
-        return False
+        return None
     try:
         import soundfile as sf
 
         channels = sf.info(str(line.path)).channels
         if channels != (2 if row.channels == "stereo" else 1):
-            return False
+            return None
     except Exception:  # noqa: BLE001 - format soundfile can't read: trust the file name
         pass
+    return line
+
+
+def reusable_count(plan: BatchPlan, earlier: dict[tuple, EarlierLine]) -> int:
+    """How many rows still to generate can be copied from earlier runs instead."""
+    return sum(1 for r in plan.rows if not plan.is_done(r) and _earlier_match(plan, r, earlier))
+
+
+def reuse_line(plan: BatchPlan, row: PlannedRow, earlier: dict[tuple, EarlierLine]) -> bool:
+    """Copy a matching line from an earlier run instead of generating it again.
+
+    Not reused when the voice's reference clip is newer than the old file (the voice
+    changed) or the old file has the wrong number of channels."""
+    line = _earlier_match(plan, row, earlier)
+    if line is None:
+        return False
+    dst = plan.audio_path(row)
     tmp = dst.with_name(dst.name + ".part")
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(line.path, tmp)
